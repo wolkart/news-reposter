@@ -1,0 +1,57 @@
+import { readFileSync } from 'node:fs'
+
+// Минимальный .env-ридер: одна зависимость меньше.
+function loadDotEnv(): void {
+  let raw: string
+  try {
+    raw = readFileSync('.env', 'utf8')
+  } catch {
+    return // .env нет — берём переменные из окружения (докер, CI)
+  }
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eq = trimmed.indexOf('=')
+    if (eq === -1) continue
+    const key = trimmed.slice(0, eq).trim()
+    const value = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+    if (!(key in process.env)) process.env[key] = value
+  }
+}
+
+loadDotEnv()
+
+const missing: string[] = []
+
+function required(name: string): string {
+  const value = process.env[name]?.trim()
+  if (!value) {
+    missing.push(name)
+    return ''
+  }
+  return value
+}
+
+function optional(name: string): string | undefined {
+  return process.env[name]?.trim() || undefined
+}
+
+export const env = {
+  botToken: required('TELEGRAM_BOT_TOKEN'),
+  targetChannel: required('TARGET_CHANNEL'),
+  adminChatId: required('ADMIN_CHAT_ID'),
+  openrouterKey: required('OPENROUTER_API_KEY'),
+  pexelsKey: optional('PEXELS_API_KEY'),
+  geminiKey: optional('GEMINI_API_KEY'),
+  dbPath: optional('DB_PATH') ?? 'data/reposter.db',
+}
+
+// Падаем на старте со списком всего, чего не хватает, а не по одному.
+if (missing.length > 0) {
+  console.error(
+    `\nНе заполнены обязательные переменные в .env:\n` +
+      missing.map((n) => `  - ${n}`).join('\n') +
+      `\n\nСкопируй .env.example в .env и заполни.\n`,
+  )
+  process.exit(1)
+}

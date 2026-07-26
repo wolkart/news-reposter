@@ -1,0 +1,8 @@
+services:
+  reposter:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # База с дедупом живёт вне контейнера — пересборка не теряет историю
+      - ./data:/app/data

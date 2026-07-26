@@ -1,0 +1,23 @@
+{
+  "name": "news-reposter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "once": "node src/main.ts",
+    "dry": "node src/main.ts --dry",
+    "loop": "node src/main.ts --loop",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.10.1",
+    "grammy": "^1.45.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
