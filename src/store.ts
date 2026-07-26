@@ -23,6 +23,11 @@ db.exec(`
     published  INTEGER NOT NULL DEFAULT 0,
     error      TEXT
   ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) STRICT;
 `)
 
 const selectSeen = db.prepare('SELECT 1 FROM seen WHERE id = ?')
@@ -51,4 +56,42 @@ export function startRun(): (found: number, published: number, error?: string) =
   return (found, published, error) => {
     finishRun.run(found, published, error ?? null, lastInsertRowid)
   }
+}
+
+const selectLastRun = db.prepare(
+  'SELECT started_at, found, published, error FROM runs ORDER BY id DESC LIMIT 1',
+)
+
+export type RunRecord = {
+  started_at: string
+  found: number
+  published: number
+  error: string | null
+}
+
+export function lastRun(): RunRecord | undefined {
+  return selectLastRun.get() as RunRecord | undefined
+}
+
+// --- Настройки. Источник правды — эта таблица, не файл. ---
+
+const selectSettings = db.prepare('SELECT key, value FROM settings')
+const upsertSetting = db.prepare(
+  'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+)
+
+export function readSettings(): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const row of selectSettings.all() as { key: string; value: string }[]) {
+    try {
+      result[row.key] = JSON.parse(row.value)
+    } catch {
+      // Битую строку молча пропускаем — останется значение по умолчанию.
+    }
+  }
+  return result
+}
+
+export function writeSetting(key: string, value: unknown): void {
+  upsertSetting.run(key, JSON.stringify(value))
 }

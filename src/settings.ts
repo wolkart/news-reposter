@@ -1,53 +1,48 @@
+import { readSettings, writeSetting } from './store.ts'
 import type { ImageMode } from './types.ts'
 
 /**
- * Настройки. Пока константы в коде — на шаге 3 переезжают в sqlite,
- * и их начинает править панель в боте. Форма при этом не меняется.
+ * Значения по умолчанию. Применяются только при первом запуске:
+ * дальше источник правды — таблица settings в sqlite, а правит её
+ * панель в боте. Клиенту в этот файл заходить не нужно.
  */
-export const settings = {
+const defaults = {
   sources: {
     /** Публичные Telegram-каналы, без @ и без ссылки */
     telegram: [] as string[],
-
-    /**
-     * RSS/Atom-ленты. Проверено на живых данных:
-     *   theverge     — полный текст (~700 симв) и картинка. Лучший источник.
-     *   techcrunch   — только анонс (~150 симв), без картинки
-     *   openai       — только анонс, зато первоисточник по релизам
-     * Не годятся: deepmind (~70 симв) и huggingface (текста нет вовсе) —
-     * их всё равно отсеет minTextChars.
-     */
+    /** RSS/Atom-ленты */
     rss: [
       'https://www.theverge.com/rss/ai-artificial-intelligence/index.xml',
       'https://techcrunch.com/category/artificial-intelligence/feed/',
-      'https://openai.com/news/rss.xml',
-    ],
+    ] as string[],
   },
 
-  /** Минут между прогонами в режиме --loop */
-  intervalMinutes: 5,
+  /** Минут между прогонами */
+  intervalMinutes: 30,
+
+  /** Пауза: прогоны не запускаются, панель работает */
+  paused: false,
 
   /** Максимум публикаций за один прогон — предохранитель от лавины */
   maxPostsPerRun: 3,
 
   /**
    * Посты старше этого возраста не публикуем никогда.
-   * Без этого бэклог большого RSS-фида (у lenta.ru в выдаче 200 постов)
-   * будет неделю публиковаться задом вперёд по maxPostsPerRun за прогон.
+   * Без этого бэклог большого фида будет публиковаться задом наперёд.
    */
   maxAgeHours: 72,
 
   /**
    * Минимум символов в заголовке+тексте. Короче — не публикуем.
-   * Многие новостные фиды отдают пустой <description>, и переписывать
-   * из одного заголовка означает дать модели выдумать факты.
+   * Многие ленты отдают анонс в пару строк, и переписывать из него
+   * означает дать модели выдумать факты.
    */
   minTextChars: 120,
 
   /** Любой slug из каталога OpenRouter */
   model: 'openai/gpt-4.1-mini',
 
-  /** Модель для ступени generate. Gemini-модели дешевле и быстрее на этой задаче. */
+  /** Модель для ступени generate */
   imageModel: 'gemini-2.5-flash-image',
 
   /** Порядок ступеней лестницы картинок. Первая сработавшая выигрывает. */
@@ -86,4 +81,18 @@ export const settings = {
    - Без комментариев типа "Вот переписанный текст:" или "Готово"`,
 }
 
-export type Settings = typeof settings
+export type Settings = typeof defaults
+
+/**
+ * Живой объект настроек. Все модули читают его в момент вызова,
+ * поэтому изменение из панели подхватывается без перезапуска.
+ */
+export const settings: Settings = structuredClone(defaults)
+
+Object.assign(settings, readSettings())
+
+/** Сохраняет одно поле и сразу применяет его к текущему процессу. */
+export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  settings[key] = value
+  writeSetting(key, value)
+}
