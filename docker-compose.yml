@@ -4,5 +4,10 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      # База с дедупом живёт вне контейнера — пересборка не теряет историю
-      - ./data:/app/data
+      # Именованный том, а не папка с хоста: контейнер работает под
+      # непривилегированным пользователем, и правами тома управляет Docker.
+      # Достать базу наружу: docker compose cp reposter:/app/data/reposter.db .
+      - reposter-data:/app/data
+
+volumes:
+  reposter-data:

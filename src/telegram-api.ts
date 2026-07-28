@@ -2,6 +2,7 @@ import { Bot, InlineKeyboard, InputFile } from 'grammy'
 import { env } from './env.ts'
 import { log } from './log.ts'
 import { resolved } from './settings.ts'
+import { escapeHtml } from './html.ts'
 import type { Media } from './types.ts'
 
 /** Один экземпляр на процесс: сюда же позже подключится панель настроек. */
@@ -53,14 +54,17 @@ export async function sendPreview(
   source: string,
   keyboard: InlineKeyboard,
 ): Promise<{ fileId: string | null; kind: 'photo' | 'video' | null }> {
-  const header = `🕵️ <b>На одобрение</b> · ${source}\n\n`
-  const fits = text.length <= CAPTION_LIMIT - header.length
+  // Оба куска — из чужого источника, поэтому экранируем: иначе Telegram
+  // отклонит сообщение с любым `<`, а подобранный текст протащит разметку.
+  const header = `🕵️ <b>На одобрение</b> · ${escapeHtml(source)}\n\n`
+  const safeText = escapeHtml(text)
+  const fits = safeText.length <= CAPTION_LIMIT - header.length
 
   if (media) {
     const file = new InputFile(media.data)
     const caption = fits
-      ? header + text
-      : header + text.slice(0, CAPTION_LIMIT - header.length - 1) + '…'
+      ? header + safeText
+      : header + safeText.slice(0, CAPTION_LIMIT - header.length - 1) + '…'
     const options = { caption, parse_mode: 'HTML' as const, reply_markup: keyboard }
 
     try {
@@ -76,7 +80,7 @@ export async function sendPreview(
     }
   }
 
-  await bot.api.sendMessage(env.adminChatId, header + text, {
+  await bot.api.sendMessage(env.adminChatId, header + safeText, {
     parse_mode: 'HTML',
     reply_markup: keyboard,
     link_preview_options: { is_disabled: true },

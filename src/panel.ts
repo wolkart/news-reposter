@@ -5,6 +5,7 @@ import { log } from './log.ts'
 import { resolved, settings, setSetting } from './settings.ts'
 import { lastRun, pruneQueue, queueSize, seenCount, takeQueued } from './store.ts'
 import { bot, publishByFileId } from './telegram-api.ts'
+import { escapeHtml } from './html.ts'
 import { runOnce } from './run.ts'
 
 /**
@@ -39,7 +40,7 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
   const when = run ? new Date(run.started_at).toTimeString().slice(0, 5) : '—'
   const outcome = run
     ? run.error
-      ? `упал: ${run.error.slice(0, 60)}`
+      ? `упал: ${escapeHtml(run.error.slice(0, 60))}`
       : `опубликовано ${run.published}`
     : 'ещё не было'
 
@@ -53,9 +54,9 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
     (notice ? `${notice}\n\n` : '') +
     warning +
     `📡 <b>Репостер</b>\n\n` +
-    `Канал: ${resolved.targetChannel || '—'}\n` +
+    `Канал: ${escapeHtml(resolved.targetChannel || '—')}\n` +
     `Источники: ${settings.sources.telegram.length} Telegram, ${settings.sources.rss.length} RSS\n` +
-    `Модель: <code>${settings.model}</code>\n` +
+    `Модель: <code>${escapeHtml(settings.model)}</code>\n` +
     `Интервал: ${settings.intervalMinutes} мин\n` +
     `Публикация: ${settings.autopost ? '⚡️ сразу' : '✋ с одобрения'}\n` +
     `Состояние: ${settings.paused ? '⏸ на паузе' : '▶️ работает'}\n\n` +
@@ -89,7 +90,7 @@ function listScreen(kind: 'tg' | 'rss'): { text: string; keyboard: InlineKeyboar
   const title = kind === 'tg' ? 'Telegram-каналы' : 'RSS-ленты'
 
   const text = items.length
-    ? `<b>${title}</b>\n\n` + items.map((item, i) => `${i + 1}. <code>${item}</code>`).join('\n')
+    ? `<b>${title}</b>\n\n` + items.map((item, i) => `${i + 1}. <code>${escapeHtml(item)}</code>`).join('\n')
     : `<b>${title}</b>\n\nПусто. Добавь первый.`
 
   const keyboard = new InlineKeyboard().text('➕ Добавить', `add-${kind}`)
@@ -168,7 +169,7 @@ export function startPanel(): void {
   bot.callbackQuery('prompt', async (ctx) => {
     await ctx.answerCallbackQuery()
     await render(ctx, {
-      text: `<b>Промпт редактора</b>\n\n<pre>${settings.rewritePrompt.slice(0, 2500)}</pre>`,
+      text: `<b>Промпт редактора</b>\n\n<pre>${escapeHtml(settings.rewritePrompt.slice(0, 2500))}</pre>`,
       keyboard: new InlineKeyboard().text('✏️ Изменить', 'edit-prompt').row().text('← Назад', 'main'),
     })
   })
@@ -189,7 +190,7 @@ export function startPanel(): void {
     }
     await ctx.answerCallbackQuery()
     await render(ctx, {
-      text: `<b>Модель</b>\n\nСейчас: <code>${settings.model}</code>\n\nЛюбой slug из каталога OpenRouter.`,
+      text: `<b>Модель</b>\n\nСейчас: <code>${escapeHtml(settings.model)}</code>\n\nЛюбой slug из каталога OpenRouter.`,
       keyboard: keyboard.text('Ввести вручную', 'edit-model').row().text('← Назад', 'main'),
     })
   })
@@ -234,7 +235,7 @@ export function startPanel(): void {
     await ctx.answerCallbackQuery()
     await render(ctx, {
       text:
-        `<b>Канал для публикации</b>\n\nСейчас: ${resolved.targetChannel || 'не задан'}` +
+        `<b>Канал для публикации</b>\n\nСейчас: ${escapeHtml(resolved.targetChannel || 'не задан')}` +
         (resolved.channelLocked ? '\n\n🔒 Задан в .env, кнопкой не меняется.' : ''),
       keyboard: resolved.channelLocked
         ? new InlineKeyboard().text('← Назад', 'main')
@@ -257,7 +258,7 @@ export function startPanel(): void {
     await ctx.answerCallbackQuery()
     await render(ctx, {
       text:
-        `<b>Ключ OpenRouter</b>\n\nСейчас: <code>${mask(resolved.openrouterKey)}</code>` +
+        `<b>Ключ OpenRouter</b>\n\nСейчас: <code>${escapeHtml(mask(resolved.openrouterKey))}</code>` +
         (resolved.keyLocked ? '\n\n🔒 Задан в .env, кнопкой не меняется.' : ''),
       keyboard: resolved.keyLocked
         ? new InlineKeyboard().text('🔍 Проверить', 'check-key').row().text('← Назад', 'main')
@@ -394,7 +395,7 @@ export function startPanel(): void {
     const result = await runOnce()
 
     const notice = result.error
-      ? `❌ <b>Прогон упал</b>\n${result.error.slice(0, 200)}`
+      ? `❌ <b>Прогон упал</b>\n${escapeHtml(result.error.slice(0, 200))}`
       : result.published > 0
         ? `✅ <b>Опубликовано: ${result.published}</b>\nПроверено постов: ${result.found}`
         : `✔️ <b>Прогон окончен, публиковать нечего</b>\nПроверено ${result.found} постов — все уже были или не прошли фильтры.`
@@ -418,7 +419,7 @@ export function startPanel(): void {
       } catch {
         await ctx.reply('⚠️ Не смог удалить сообщение с ключом — сотри его вручную.')
       }
-      const screen = mainScreen(`🔑 Ключ сохранён: <code>${mask(value)}</code>`)
+      const screen = mainScreen(`🔑 Ключ сохранён: <code>${escapeHtml(mask(value))}</code>`)
       await ctx.reply(screen.text, { parse_mode: 'HTML', reply_markup: screen.keyboard })
       return
     }
@@ -426,7 +427,7 @@ export function startPanel(): void {
     if (kind === 'channel') {
       const channel = value.startsWith('@') || value.startsWith('-') ? value : `@${value}`
       setSetting('targetChannel', channel)
-      const screen = mainScreen(`📢 Канал: ${channel}`)
+      const screen = mainScreen(`📢 Канал: ${escapeHtml(channel)}`)
       await ctx.reply(screen.text, { parse_mode: 'HTML', reply_markup: screen.keyboard })
       return
     }

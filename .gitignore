@@ -2,3 +2,6 @@ node_modules/
 data/
 .env
 *.log
+
+# Рабочие заметки разработчика, наружу не уходят
+BACKLOG.md

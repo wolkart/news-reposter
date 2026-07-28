@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { XMLParser } from 'fast-xml-parser'
 import { stripHtml } from '../html.ts'
+import { safeFetch } from '../net.ts'
 import type { Post } from '../types.ts'
 
 const parser = new XMLParser({
@@ -80,7 +81,7 @@ function parseDate(raw: string | undefined): Date {
 }
 
 export async function readRss(feedUrl: string): Promise<Post[]> {
-  const response = await fetch(feedUrl, { headers: { 'user-agent': 'news-reposter/0.1' } })
+  const response = await safeFetch(feedUrl, { headers: { 'user-agent': 'news-reposter/0.1' } })
   if (!response.ok) {
     throw new Error(`${feedUrl} вернул ${response.status}`)
   }

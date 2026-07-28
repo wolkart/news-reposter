@@ -1,5 +1,6 @@
 import { env } from './env.ts'
 import { log } from './log.ts'
+import { safeFetch } from './net.ts'
 import { imageBrief, type ImageBrief } from './llm.ts'
 import { settings } from './settings.ts'
 import type { ImageMode, Media, Post } from './types.ts'
@@ -8,7 +9,7 @@ import type { ImageMode, Media, Post } from './types.ts'
 const MAX_BYTES = 45 * 1024 * 1024
 
 async function download(url: string): Promise<Buffer> {
-  const response = await fetch(url)
+  const response = await safeFetch(url, {}, 30_000)
   if (!response.ok) throw new Error(`${response.status} на ${url.slice(0, 80)}`)
 
   const declared = Number(response.headers.get('content-length') ?? 0)
@@ -41,7 +42,10 @@ async function fromStock(brief: ImageBrief): Promise<Media | null> {
   url.searchParams.set('per_page', '1')
   url.searchParams.set('orientation', 'landscape')
 
-  const response = await fetch(url, { headers: { authorization: env.pexelsKey } })
+  const response = await fetch(url, {
+    headers: { authorization: env.pexelsKey },
+    signal: AbortSignal.timeout(15_000),
+  })
   if (!response.ok) throw new Error(`Pexels ${response.status}`)
 
   const data = (await response.json()) as { photos?: { src?: Record<string, string> }[] }
@@ -86,6 +90,7 @@ async function fromGenerator(brief: ImageBrief): Promise<Media | null> {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'x-goog-api-key': env.geminiKey, 'content-type': 'application/json' },
+    signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({
       contents: [{ parts: [{ text: brief.imagePrompt }] }],
       generationConfig: {

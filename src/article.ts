@@ -1,4 +1,5 @@
 import { log } from './log.ts'
+import { safeFetch } from './net.ts'
 import { stripHtml } from './html.ts'
 
 /**
@@ -23,10 +24,7 @@ const MIN_PARAGRAPH = 40
 const MAX_ARTICLE = 6000
 
 export async function fetchArticle(url: string): Promise<string | null> {
-  const response = await fetch(url, {
-    headers: { 'user-agent': UA },
-    signal: AbortSignal.timeout(15_000),
-  })
+  const response = await safeFetch(url, { headers: { 'user-agent': UA } })
 
   if (!response.ok) throw new Error(`${response.status}`)
   if (!(response.headers.get('content-type') ?? '').includes('html')) return null

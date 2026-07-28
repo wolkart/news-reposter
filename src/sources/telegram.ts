@@ -1,5 +1,6 @@
 import { log } from '../log.ts'
 import { stripHtml } from '../html.ts'
+import { safeFetch } from '../net.ts'
 import type { Post } from '../types.ts'
 
 // t.me/s/<channel> — публичная веб-версия канала. Это скрейпинг HTML, не API:
@@ -22,7 +23,7 @@ export async function readTelegram(channel: string): Promise<Post[]> {
   const handle = channel.replace(/^@/, '').replace(/^https?:\/\/t\.me\/(s\/)?/, '')
   const url = `https://t.me/s/${handle}`
 
-  const response = await fetch(url, { headers: { 'user-agent': UA } })
+  const response = await safeFetch(url, { headers: { 'user-agent': UA } })
   if (!response.ok) {
     throw new Error(`t.me/${handle} вернул ${response.status}`)
   }
