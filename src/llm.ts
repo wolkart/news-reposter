@@ -2,17 +2,16 @@ import { env } from './env.ts'
 import { resolved, settings } from './settings.ts'
 import type { Post } from './types.ts'
 
-const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 
 /**
  * Один вызов к OpenRouter. Модель — любой slug из каталога, поэтому
  * мультимодельность здесь бесплатна: меняется строка в настройках.
  */
 async function complete(system: string, user: string, model = settings.model): Promise<string> {
-  const response = await fetch(ENDPOINT, {
+  const response = await fetch(`${resolved.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${resolved.openrouterKey}`,
+      authorization: `Bearer ${resolved.apiKey}`,
       'content-type': 'application/json',
       'x-openrouter-title': 'news-reposter',
     },
@@ -27,7 +26,7 @@ async function complete(system: string, user: string, model = settings.model): P
   })
 
   if (!response.ok) {
-    throw new Error(`OpenRouter ${response.status}: ${(await response.text()).slice(0, 300)}`)
+    throw new Error(`${settings.provider} ${response.status}: ${(await response.text()).slice(0, 300)}`)
   }
 
   const data = (await response.json()) as {
@@ -35,10 +34,10 @@ async function complete(system: string, user: string, model = settings.model): P
     error?: { message?: string }
   }
 
-  if (data.error) throw new Error(`OpenRouter: ${data.error.message ?? 'unknown error'}`)
+  if (data.error) throw new Error(`${settings.provider}: ${data.error.message ?? 'unknown error'}`)
 
   const content = data.choices?.[0]?.message?.content?.trim()
-  if (!content) throw new Error('OpenRouter вернул пустой ответ')
+  if (!content) throw new Error(`${settings.provider} вернул пустой ответ`)
   return content
 }
 

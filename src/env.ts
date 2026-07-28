@@ -44,7 +44,18 @@ export const env = {
 
   // Заданы здесь — перебивают то, что выставлено в панели.
   targetChannel: optional('TARGET_CHANNEL'),
-  openrouterKey: optional('OPENROUTER_API_KEY'),
+
+  /** Ключи провайдеров: какой заполнен, тот перебивает панель. */
+  providerKeys: {
+    openrouter: optional('OPENROUTER_API_KEY'),
+    deepseek: optional('DEEPSEEK_API_KEY'),
+    moonshot: optional('MOONSHOT_API_KEY'),
+    groq: optional('GROQ_API_KEY'),
+    local: optional('LOCAL_API_KEY'),
+  } as Record<string, string | undefined>,
+
+  /** Адрес локальной модели, если она не на порту по умолчанию */
+  localBaseUrl: optional('LOCAL_BASE_URL'),
 
   pexelsKey: optional('PEXELS_API_KEY'),
   geminiKey: optional('GEMINI_API_KEY'),

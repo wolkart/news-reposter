@@ -1,5 +1,6 @@
 import { env } from './env.ts'
 import { readSettings, writeSetting } from './store.ts'
+import { getProvider } from './providers.ts'
 import type { ImageMode } from './types.ts'
 
 /**
@@ -43,8 +44,11 @@ const defaults = {
   /** Куда публикуем. Пусто — берётся TARGET_CHANNEL из .env. */
   targetChannel: '',
 
-  /** Ключ OpenRouter. Пусто — берётся OPENROUTER_API_KEY из .env. */
-  openrouterKey: '',
+  /** Какой провайдер моделей используем. id из providers.ts */
+  provider: 'openrouter',
+
+  /** Ключи по провайдерам. Пусто — берётся соответствующая строка из .env. */
+  providerKeys: {} as Record<string, string>,
 
   /**
    * Если текст из ленты короче этого — идём на страницу и дочитываем статью.
@@ -134,14 +138,18 @@ export const resolved = {
   get targetChannel(): string {
     return env.targetChannel ?? settings.targetChannel
   },
-  get openrouterKey(): string {
-    return env.openrouterKey ?? settings.openrouterKey
+  get apiKey(): string {
+    return env.providerKeys[settings.provider] ?? settings.providerKeys[settings.provider] ?? ''
+  },
+  get baseUrl(): string {
+    const provider = getProvider(settings.provider)
+    return provider.id === 'local' ? (env.localBaseUrl ?? provider.baseUrl) : provider.baseUrl
   },
   /** Задано в .env — панель не должна предлагать это менять. */
   get channelLocked(): boolean {
     return Boolean(env.targetChannel)
   },
   get keyLocked(): boolean {
-    return Boolean(env.openrouterKey)
+    return Boolean(env.providerKeys[settings.provider])
   },
 }

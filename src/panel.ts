@@ -7,6 +7,7 @@ import { lastRun, pruneQueue, queueSize, seenCount, takeQueued } from './store.t
 import { bot, publishByFileId } from './telegram-api.ts'
 import { escapeHtml } from './html.ts'
 import { runOnce } from './run.ts'
+import { PROVIDERS, getProvider } from './providers.ts'
 import { discoverFeed, readRss } from './sources/rss.ts'
 import { readTelegram } from './sources/telegram.ts'
 
@@ -26,13 +27,6 @@ function mask(secret: string): string {
   return secret.length <= 12 ? '••••' : `${secret.slice(0, 10)}…${secret.slice(-4)}`
 }
 
-const MODELS = [
-  'openai/gpt-4.1-mini',
-  'openai/gpt-4.1',
-  'anthropic/claude-sonnet-5',
-  'google/gemini-2.5-flash',
-]
-
 const INTERVALS = [5, 15, 30, 60, 180]
 
 /** notice — строка о том, что только что произошло. Без неё экран выглядит
@@ -49,7 +43,7 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
   // Пока не заданы канал и ключ, работать не с чем — говорим об этом первым делом.
   const gaps: string[] = []
   if (!resolved.targetChannel) gaps.push('канал')
-  if (!resolved.openrouterKey) gaps.push('ключ OpenRouter')
+  if (!resolved.apiKey) gaps.push('ключ модели')
   const warning = gaps.length > 0 ? `⚠️ <b>Не хватает: ${gaps.join(', ')}</b>\nБез этого прогоны не пойдут.\n\n` : ''
 
   const text =
@@ -58,7 +52,7 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
     `📡 <b>Репостер</b>\n\n` +
     `Канал: ${escapeHtml(resolved.targetChannel || '—')}\n` +
     `Источники: ${settings.sources.telegram.length} Telegram, ${settings.sources.rss.length} RSS\n` +
-    `Модель: <code>${escapeHtml(settings.model)}</code>\n` +
+    `Модель: <code>${escapeHtml(settings.model)}</code> · ${escapeHtml(getProvider(settings.provider).label)}\n` +
     `Интервал: ${settings.intervalMinutes} мин, до ${settings.maxPostsPerRun} постов за раз\n` +
     `Публикация: ${settings.autopost ? '⚡️ сразу' : '✋ с одобрения'}\n` +
     `Состояние: ${settings.paused ? '⏸ на паузе' : '▶️ работает'}\n\n` +
@@ -190,13 +184,13 @@ export function startPanel(): void {
 
   bot.callbackQuery('model', async (ctx) => {
     const keyboard = new InlineKeyboard()
-    for (const model of MODELS) {
+    for (const model of getProvider(settings.provider).models) {
       keyboard.text(`${model === settings.model ? '✅ ' : ''}${model}`, `set-model-${model}`).row()
     }
     await ctx.answerCallbackQuery()
     await render(ctx, {
       text: `<b>Модель</b>\n\nСейчас: <code>${escapeHtml(settings.model)}</code>\n\nЛюбой slug из каталога OpenRouter.`,
-      keyboard: keyboard.text('Ввести вручную', 'edit-model').row().text('← Назад', 'main'),
+      keyboard: keyboard.text('Ввести вручную', 'edit-model').row().text('🔀 Сменить провайдера', 'provider').row().text('← Назад', 'main'),
     })
   })
 
@@ -263,7 +257,7 @@ export function startPanel(): void {
     await ctx.answerCallbackQuery()
     await render(ctx, {
       text:
-        `<b>Ключ OpenRouter</b>\n\nСейчас: <code>${escapeHtml(mask(resolved.openrouterKey))}</code>` +
+        `<b>Ключ · ${escapeHtml(getProvider(settings.provider).label)}</b>\n\nСейчас: <code>${escapeHtml(mask(resolved.apiKey))}</code>` +
         (resolved.keyLocked ? '\n\n🔒 Задан в .env, кнопкой не меняется.' : ''),
       keyboard: resolved.keyLocked
         ? new InlineKeyboard().text('🔍 Проверить', 'check-key').row().text('← Назад', 'main')
@@ -278,14 +272,17 @@ export function startPanel(): void {
   bot.callbackQuery('check-key', async (ctx) => {
     await ctx.answerCallbackQuery('Проверяю…')
     try {
-      const response = await fetch('https://openrouter.ai/api/v1/key', {
-        headers: { authorization: `Bearer ${resolved.openrouterKey}` },
+      // Дёргаем список моделей — этот метод есть у всех совместимых провайдеров.
+      const response = await fetch(`${resolved.baseUrl}/models`, {
+        headers: { authorization: `Bearer ${resolved.apiKey}` },
+        signal: AbortSignal.timeout(15_000),
       })
-      const data = (await response.json()) as { data?: { usage?: number; limit?: number | null } }
-      const info = data.data
-        ? `истрачено $${(data.data.usage ?? 0).toFixed(2)}, лимит ${data.data.limit ?? 'не задан'}`
-        : 'ключ не принят'
-      await ctx.reply(response.ok && data.data ? `✅ Ключ живой: ${info}` : `❌ ${info}`)
+      const body = (await response.text()).slice(0, 200)
+      await ctx.reply(
+        response.ok
+          ? `✅ Ключ принят, ${getProvider(settings.provider).label} отвечает`
+          : `❌ ${response.status}: ${body}`,
+      )
     } catch (error) {
       await ctx.reply(`❌ Не смог проверить: ${error instanceof Error ? error.message : error}`)
     }
@@ -296,7 +293,7 @@ export function startPanel(): void {
     await ctx.answerCallbackQuery()
     await render(ctx, {
       text:
-        'Пришли ключ с <a href="https://openrouter.ai/keys">openrouter.ai/keys</a>.\n\n' +
+        `Пришли ключ с <a href="${getProvider(settings.provider).keysUrl}">${escapeHtml(getProvider(settings.provider).keysUrl)}</a>.\n\n` +
         '🔒 Сообщение с ключом я удалю сразу после сохранения, чтобы он не остался в переписке.\n\n' +
         'Совет: выпусти ключ с лимитом трат — если утечёт, ущерб будет ограничен суммой.',
       keyboard: new InlineKeyboard().text('← Отмена', 'key'),
@@ -327,6 +324,40 @@ export function startPanel(): void {
     setSetting('maxPostsPerRun', Number(ctx.match![1]))
     await ctx.answerCallbackQuery('Изменено')
     await render(ctx, mainScreen())
+  })
+
+  bot.callbackQuery('provider', async (ctx) => {
+    const keyboard = new InlineKeyboard()
+    for (const provider of PROVIDERS) {
+      const hasKey = Boolean(
+        env.providerKeys?.[provider.id] ?? settings.providerKeys[provider.id],
+      )
+      keyboard
+        .text(
+          `${provider.id === settings.provider ? '✅ ' : ''}${provider.label}${hasKey ? '' : ' 🔑'}`,
+          `set-provider-${provider.id}`,
+        )
+        .row()
+    }
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        `<b>Провайдер моделей</b>\n\nСейчас: ${escapeHtml(getProvider(settings.provider).label)}\n\n` +
+        PROVIDERS.filter((provider) => provider.hint)
+          .map((provider) => `<b>${escapeHtml(provider.label)}</b> — ${escapeHtml(provider.hint!)}`)
+          .join('\n') +
+        `\n\n🔑 — ключ ещё не задан.`,
+      keyboard: keyboard.text('← Назад', 'main'),
+    })
+  })
+
+  bot.callbackQuery(/^set-provider-(.+)$/, async (ctx) => {
+    const provider = getProvider(ctx.match![1]!)
+    setSetting('provider', provider.id)
+    // У каждого провайдера свои имена моделей — переключаем на его первую.
+    if (!provider.models.includes(settings.model)) setSetting('model', provider.models[0]!)
+    await ctx.answerCallbackQuery(`Теперь ${provider.label}`)
+    await render(ctx, mainScreen(resolved.apiKey ? undefined : `🔑 Задай ключ для ${provider.label}`))
   })
 
   bot.callbackQuery('queue', async (ctx) => {
@@ -444,7 +475,7 @@ export function startPanel(): void {
     // Ключ стираем из переписки сразу: это единственное место, где он реально
     // мог бы утечь — на серверах Telegram история хранится вечно.
     if (kind === 'key') {
-      setSetting('openrouterKey', value)
+      setSetting('providerKeys', { ...settings.providerKeys, [settings.provider]: value })
       try {
         await ctx.api.deleteMessage(ctx.chat.id, ctx.message.message_id)
       } catch {

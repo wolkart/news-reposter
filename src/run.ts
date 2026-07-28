@@ -84,7 +84,7 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
   try {
     // Без этих двух работать не с чем. Сообщаем внятно, а не падаем на 401.
     const gaps: string[] = []
-    if (!resolved.openrouterKey) gaps.push('ключ OpenRouter')
+    if (!resolved.apiKey) gaps.push('ключ модели')
     if (!resolved.targetChannel) gaps.push('канал для публикации')
     if (gaps.length > 0) {
       const message = `Не задано: ${gaps.join(' и ')}. Открой панель бота и заполни.`
