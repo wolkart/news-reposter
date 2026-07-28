@@ -14,7 +14,7 @@
 На сервере:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ПОЛЬЗОВАТЕЛЬ/news-reposter/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wolkart/news-reposter/main/install.sh | bash
 ```
 
 Скрипт сам поставит Docker, скачает код, спросит **две вещи** и запустит.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Установка news-reposter одной командой:
-#   curl -fsSL https://raw.githubusercontent.com/ПОЛЬЗОВАТЕЛЬ/news-reposter/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/wolkart/news-reposter/main/install.sh | bash
 #
 # Спрашивает две вещи. Всё остальное настраивается кнопками в самом боте.
 
