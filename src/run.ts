@@ -130,9 +130,21 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
 
     log.step(2, 4, `всего ${posts.length}, новых ${unseen.length}, отсеяно ${skipped}, в базе ${seenCount()}`)
 
-    fresh = candidates
+    // Telegram — суть продукта, RSS — добавка. Без приоритета болтливая лента
+    // забирает все слоты: TechCrunch даёт ~20 новостей в день, живой канал 2-3,
+    // и в тройку самых свежих Telegram не попадёт почти никогда.
+    const byDate = (a: Post, b: Post) => b.publishedAt.getTime() - a.publishedAt.getTime()
+    const fromTelegram = candidates.filter((post) => post.id.startsWith('tg:')).sort(byDate)
+    const fromRss = candidates.filter((post) => !post.id.startsWith('tg:')).sort(byDate)
+
+    fresh = [...fromTelegram, ...fromRss]
+      .slice(0, settings.maxPostsPerRun)
       .sort((a, b) => a.publishedAt.getTime() - b.publishedAt.getTime())
-      .slice(-settings.maxPostsPerRun)
+
+    if (fromTelegram.length > 0 && fromRss.length > 0) {
+      const taken = fresh.filter((post) => post.id.startsWith('tg:')).length
+      log.info(`  приоритет: ${taken} из Telegram, ${fresh.length - taken} из RSS`)
+    }
 
     if (fresh.length === 0) {
       log.info('новых к публикации нет')

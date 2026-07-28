@@ -7,6 +7,8 @@ import { lastRun, pruneQueue, queueSize, seenCount, takeQueued } from './store.t
 import { bot, publishByFileId } from './telegram-api.ts'
 import { escapeHtml } from './html.ts'
 import { runOnce } from './run.ts'
+import { discoverFeed, readRss } from './sources/rss.ts'
+import { readTelegram } from './sources/telegram.ts'
 
 /**
  * Панель настроек. Одно сообщение, которое редактируется на месте, —
@@ -57,7 +59,7 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
     `Канал: ${escapeHtml(resolved.targetChannel || '—')}\n` +
     `Источники: ${settings.sources.telegram.length} Telegram, ${settings.sources.rss.length} RSS\n` +
     `Модель: <code>${escapeHtml(settings.model)}</code>\n` +
-    `Интервал: ${settings.intervalMinutes} мин\n` +
+    `Интервал: ${settings.intervalMinutes} мин, до ${settings.maxPostsPerRun} постов за раз\n` +
     `Публикация: ${settings.autopost ? '⚡️ сразу' : '✋ с одобрения'}\n` +
     `Состояние: ${settings.paused ? '⏸ на паузе' : '▶️ работает'}\n\n` +
     `Последний прогон: ${when} — ${outcome}\n` +
@@ -75,11 +77,13 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
     .text('🔑 Ключ', 'key')
     .row()
     .text('Интервал', 'interval')
-    .text('Очередь', 'queue')
+    .text('Сколько за раз', 'batch')
     .row()
     .text(settings.autopost ? '✋ Спрашивать перед публикацией' : '⚡️ Публиковать сразу', 'toggle-autopost')
     .row()
+    .text('Очередь', 'queue')
     .text(settings.paused ? '▶️ Продолжить' : '⏸ Пауза', 'toggle-pause')
+    .row()
     .text('🚀 Прогнать сейчас', 'run')
 
   return { text, keyboard }
@@ -148,7 +152,8 @@ export function startPanel(): void {
         text:
           kind === 'tg'
             ? 'Пришли имя канала — <code>durov</code> или ссылку на него.\nКанал должен быть публичным.'
-            : 'Пришли адрес RSS-ленты.\nОбычно это <code>сайт.ру/rss</code> или <code>/feed</code>.',
+            : 'Пришли адрес сайта — просто <code>techcrunch.com</code>.\n\n' +
+              'Ленту найду сам. Если знаешь точный адрес ленты, можно и его.',
         keyboard: new InlineKeyboard().text('← Отмена', kind),
       })
     })
@@ -298,6 +303,32 @@ export function startPanel(): void {
     })
   })
 
+  bot.callbackQuery('batch', async (ctx) => {
+    const keyboard = new InlineKeyboard()
+    for (const count of [1, 2, 3, 5, 10]) {
+      keyboard.text(
+        `${count === settings.maxPostsPerRun ? '✅ ' : ''}${count}`,
+        `set-batch-${count}`,
+      )
+    }
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        `<b>Сколько постов за один прогон</b>\n\n` +
+        `Сейчас: <b>${settings.maxPostsPerRun}</b>. Остальное подождёт следующего.\n\n` +
+        `Ограничение защищает канал от заливки десятком постов разом.\n\n` +
+        `Telegram-каналы забирают эти места первыми, RSS добирает остаток — ` +
+        `иначе болтливая лента вытеснила бы каналы совсем.`,
+      keyboard: keyboard.row().text('← Назад', 'main'),
+    })
+  })
+
+  bot.callbackQuery(/^set-batch-(\d+)$/, async (ctx) => {
+    setSetting('maxPostsPerRun', Number(ctx.match![1]))
+    await ctx.answerCallbackQuery('Изменено')
+    await render(ctx, mainScreen())
+  })
+
   bot.callbackQuery('queue', async (ctx) => {
     const keyboard = new InlineKeyboard()
     for (const hours of [6, 12, 24, 48]) {
@@ -433,13 +464,50 @@ export function startPanel(): void {
     }
 
     if (kind === 'tg' || kind === 'rss') {
-      const clean =
-        kind === 'tg' ? value.replace(/^@/, '').replace(/^https?:\/\/t\.me\/(s\/)?/, '') : value
+      const waiting = await ctx.reply('⏳ Проверяю…')
+
+      // Проверяем источник сразу, а не на первом прогоне: иначе человек
+      // добавит опечатку и узнает об этом через полчаса тишины.
+      let address: string
+      let found: number
+      try {
+        if (kind === 'tg') {
+          address = value.replace(/^@/, '').replace(/^https?:\/\/t\.me\/(s\/)?/, '')
+          found = (await readTelegram(address)).length
+        } else {
+          address = await discoverFeed(value)
+          found = (await readRss(address)).length
+        }
+        if (found === 0) throw new Error('постов не нашлось')
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        await ctx.api.editMessageText(
+          ctx.chat.id,
+          waiting.message_id,
+          `❌ Не вышло: ${escapeHtml(reason)}\n\n` +
+            (kind === 'tg'
+              ? 'Проверь имя канала. Он должен быть публичным.'
+              : 'Проверь адрес сайта. Ленты может не быть вовсе.'),
+          { parse_mode: 'HTML' },
+        )
+        return
+      }
+
       const key = kind === 'tg' ? 'telegram' : 'rss'
-      setSetting('sources', {
-        ...settings.sources,
-        [key]: [...settings.sources[key], clean],
-      })
+      if (settings.sources[key].includes(address)) {
+        await ctx.api.editMessageText(ctx.chat.id, waiting.message_id, 'Такой источник уже добавлен.')
+        return
+      }
+
+      setSetting('sources', { ...settings.sources, [key]: [...settings.sources[key], address] })
+
+      await ctx.api.editMessageText(
+        ctx.chat.id,
+        waiting.message_id,
+        `✅ Добавлено: <code>${escapeHtml(address)}</code>\nНашёл ${found} постов.`,
+        { parse_mode: 'HTML' },
+      )
+
       const screen = listScreen(kind)
       await ctx.reply(screen.text, { parse_mode: 'HTML', reply_markup: screen.keyboard })
       return

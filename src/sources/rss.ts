@@ -80,6 +80,55 @@ function parseDate(raw: string | undefined): Date {
   return Number.isNaN(date.getTime()) ? new Date() : date
 }
 
+/**
+ * Находит адрес ленты по обычному адресу сайта.
+ *
+ * Человек не знает, что такое RSS-адрес, и знать не должен: он вставляет
+ * techcrunch.com, а ленту ищем мы. Сначала смотрим, что сайт объявил у себя
+ * в <head> — так делают почти все. Если не объявил, пробуем привычные пути.
+ */
+const FEED_LINK = /<link\b[^>]*>/gi
+const COMMON_PATHS = ['/rss', '/feed', '/rss.xml', '/feed.xml', '/atom.xml', '/index.xml']
+
+export async function discoverFeed(input: string): Promise<string> {
+  const target = /^https?:\/\//i.test(input) ? input : `https://${input}`
+
+  // Вставили сразу адрес ленты — проверяем и возвращаем как есть.
+  try {
+    await readRss(target)
+    return target
+  } catch {
+    // Не лента. Значит это страница сайта — идём искать.
+  }
+
+  const response = await safeFetch(target, { headers: { 'user-agent': 'news-reposter/0.1' } })
+  const html = await response.text()
+
+  const candidates: string[] = []
+  for (const tag of html.matchAll(FEED_LINK)) {
+    const element = tag[0]
+    if (!/rel=["']?alternate/i.test(element)) continue
+    if (!/type=["']?application\/(rss|atom)\+xml/i.test(element)) continue
+    const href = element.match(/href=["']([^"']+)["']/i)?.[1]
+    if (href) candidates.push(new URL(href, response.url || target).toString())
+  }
+
+  for (const path of COMMON_PATHS) {
+    candidates.push(new URL(path, target).toString())
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const posts = await readRss(candidate)
+      if (posts.length > 0) return candidate
+    } catch {
+      // Этот вариант не подошёл — пробуем следующий.
+    }
+  }
+
+  throw new Error('не нашёл ленту на этом сайте')
+}
+
 export async function readRss(feedUrl: string): Promise<Post[]> {
   const response = await safeFetch(feedUrl, { headers: { 'user-agent': 'news-reposter/0.1' } })
   if (!response.ok) {
