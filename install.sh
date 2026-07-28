@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-REPO="${REPO:-https://github.com/ПОЛЬЗОВАТЕЛЬ/news-reposter.git}"
+REPO="${REPO:-https://github.com/wolkart/news-reposter.git}"
 DIR="${DIR:-$HOME/news-reposter}"
 
 say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
