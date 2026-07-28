@@ -115,19 +115,34 @@ async function fromGenerator(brief: ImageBrief): Promise<Media | null> {
  */
 export async function resolveImage(post: Post, chain: ImageMode[]): Promise<Media | null> {
   let brief: ImageBrief | null = null
+  let briefFailed = false
 
-  // Бриф нужен и для стока, и для генератора — берём один раз и только если понадобился.
-  const getBrief = async (): Promise<ImageBrief> => (brief ??= await imageBrief(post))
+  // Бриф нужен и стоку, и генератору — берём один раз на пост. Если модель
+  // его не отдала, второй раз не просим: ответ будет тот же, а вызов платный.
+  const getBrief = async (): Promise<ImageBrief> => {
+    if (briefFailed) throw new Error('бриф уже не получился выше')
+    try {
+      return (brief ??= await imageBrief(post))
+    } catch (error) {
+      briefFailed = true
+      throw error
+    }
+  }
 
   for (const mode of chain) {
     try {
-      const media =
-        mode === 'original'
-          ? await fromOriginal(post)
-          : mode === 'stock'
-            ? await fromStock(await getBrief())
-            : await fromGenerator(await getBrief())
+      if (mode === 'original') {
+        const media = await fromOriginal(post)
+        if (media) return media
+        continue
+      }
 
+      // Ключа нет — ступень всё равно вернёт null, так что не заказываем бриф.
+      // Иначе платный вызов модели уходил бы впустую на каждом посте.
+      if (mode === 'stock' && !env.pexelsKey) continue
+      if (mode === 'generate' && !env.geminiKey) continue
+
+      const media = mode === 'stock' ? await fromStock(await getBrief()) : await fromGenerator(await getBrief())
       if (media) return media
     } catch (error) {
       log.warn(`картинка, ступень ${mode}: ${error instanceof Error ? error.message : error}`)
