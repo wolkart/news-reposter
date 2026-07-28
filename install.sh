@@ -31,12 +31,19 @@ say "news-reposter — установка"
 
 if command -v docker > /dev/null 2>&1; then
   ok "Docker уже стоит"
+elif [ "$(uname -s)" = "Darwin" ]; then
+  # На macOS Docker ставится приложением, а не скриптом: get.docker.com
+  # рассчитан на Linux и здесь молча не сработает.
+  die "Нужен Docker Desktop. Скачай его на https://docker.com/products/docker-desktop,
+     установи, запусти — и запусти эту команду снова."
 else
   say "Ставлю Docker…"
   command -v curl > /dev/null 2>&1 || die "Нужен curl. Поставь его: apt install curl"
   curl -fsSL https://get.docker.com | sh > /dev/null 2>&1 || die "Не удалось поставить Docker"
   ok "Docker поставлен"
 fi
+
+docker info > /dev/null 2>&1 || die "Docker установлен, но не запущен. Запусти его и повтори команду."
 
 docker compose version > /dev/null 2>&1 || die "Нет docker compose. Обнови Docker до свежей версии."
 
