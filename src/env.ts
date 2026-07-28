@@ -14,7 +14,17 @@ function loadDotEnv(): void {
     const eq = trimmed.indexOf('=')
     if (eq === -1) continue
     const key = trimmed.slice(0, eq).trim()
-    const value = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+
+    let value = trimmed.slice(eq + 1).trim()
+
+    // Комментарий в конце строки: KEY=значение  # пояснение.
+    // Отрезаем, только если перед # есть пробел или значение целиком
+    // начинается с # — иначе испортим ключ, где # является символом.
+    if (!/^["']/.test(value)) {
+      value = value.startsWith('#') ? '' : value.replace(/\s+#.*$/, '').trim()
+    }
+
+    value = value.replace(/^["']|["']$/g, '')
     if (!(key in process.env)) process.env[key] = value
   }
 }
