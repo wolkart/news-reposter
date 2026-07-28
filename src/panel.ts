@@ -2,9 +2,9 @@ import { InlineKeyboard } from 'grammy'
 import type { Context } from 'grammy'
 import { env } from './env.ts'
 import { log } from './log.ts'
-import { settings, setSetting } from './settings.ts'
-import { lastRun, seenCount } from './store.ts'
-import { bot } from './telegram-api.ts'
+import { resolved, settings, setSetting } from './settings.ts'
+import { lastRun, pruneQueue, queueSize, seenCount, takeQueued } from './store.ts'
+import { bot, publishByFileId } from './telegram-api.ts'
 import { runOnce } from './run.ts'
 
 /**
@@ -15,7 +15,13 @@ import { runOnce } from './run.ts'
  */
 
 /** Чего ждём от следующего текстового сообщения. null — ничего. */
-let pending: 'tg' | 'rss' | 'prompt' | 'model' | null = null
+let pending: 'tg' | 'rss' | 'prompt' | 'model' | 'channel' | 'key' | null = null
+
+/** Ключ показываем только огрызком: полностью он не всплывает нигде. */
+function mask(secret: string): string {
+  if (!secret) return 'не задан'
+  return secret.length <= 12 ? '••••' : `${secret.slice(0, 10)}…${secret.slice(-4)}`
+}
 
 const MODELS = [
   'openai/gpt-4.1-mini',
@@ -37,15 +43,25 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
       : `опубликовано ${run.published}`
     : 'ещё не было'
 
+  // Пока не заданы канал и ключ, работать не с чем — говорим об этом первым делом.
+  const gaps: string[] = []
+  if (!resolved.targetChannel) gaps.push('канал')
+  if (!resolved.openrouterKey) gaps.push('ключ OpenRouter')
+  const warning = gaps.length > 0 ? `⚠️ <b>Не хватает: ${gaps.join(', ')}</b>\nБез этого прогоны не пойдут.\n\n` : ''
+
   const text =
     (notice ? `${notice}\n\n` : '') +
+    warning +
     `📡 <b>Репостер</b>\n\n` +
+    `Канал: ${resolved.targetChannel || '—'}\n` +
     `Источники: ${settings.sources.telegram.length} Telegram, ${settings.sources.rss.length} RSS\n` +
     `Модель: <code>${settings.model}</code>\n` +
     `Интервал: ${settings.intervalMinutes} мин\n` +
+    `Публикация: ${settings.autopost ? '⚡️ сразу' : '✋ с одобрения'}\n` +
     `Состояние: ${settings.paused ? '⏸ на паузе' : '▶️ работает'}\n\n` +
     `Последний прогон: ${when} — ${outcome}\n` +
-    `В памяти постов: ${seenCount()}`
+    `В памяти постов: ${seenCount()}` +
+    (queueSize() > 0 ? `\nЖдут одобрения: ${queueSize()}` : '')
 
   const keyboard = new InlineKeyboard()
     .text('Telegram-каналы', 'tg')
@@ -54,9 +70,15 @@ function mainScreen(notice?: string): { text: string; keyboard: InlineKeyboard }
     .text('Промпт', 'prompt')
     .text('Модель', 'model')
     .row()
-    .text('Интервал', 'interval')
-    .text(settings.paused ? '▶️ Продолжить' : '⏸ Пауза', 'toggle-pause')
+    .text('📢 Канал', 'channel')
+    .text('🔑 Ключ', 'key')
     .row()
+    .text('Интервал', 'interval')
+    .text('Очередь', 'queue')
+    .row()
+    .text(settings.autopost ? '✋ Спрашивать перед публикацией' : '⚡️ Публиковать сразу', 'toggle-autopost')
+    .row()
+    .text(settings.paused ? '▶️ Продолжить' : '⏸ Пауза', 'toggle-pause')
     .text('🚀 Прогнать сейчас', 'run')
 
   return { text, keyboard }
@@ -208,6 +230,157 @@ export function startPanel(): void {
     await render(ctx, mainScreen())
   })
 
+  bot.callbackQuery('channel', async (ctx) => {
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        `<b>Канал для публикации</b>\n\nСейчас: ${resolved.targetChannel || 'не задан'}` +
+        (resolved.channelLocked ? '\n\n🔒 Задан в .env, кнопкой не меняется.' : ''),
+      keyboard: resolved.channelLocked
+        ? new InlineKeyboard().text('← Назад', 'main')
+        : new InlineKeyboard().text('✏️ Изменить', 'edit-channel').row().text('← Назад', 'main'),
+    })
+  })
+
+  bot.callbackQuery('edit-channel', async (ctx) => {
+    pending = 'channel'
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        'Пришли адрес канала — <code>@my_channel</code>.\n\n' +
+        'Бот должен быть добавлен в него администратором с правом публикации.',
+      keyboard: new InlineKeyboard().text('← Отмена', 'channel'),
+    })
+  })
+
+  bot.callbackQuery('key', async (ctx) => {
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        `<b>Ключ OpenRouter</b>\n\nСейчас: <code>${mask(resolved.openrouterKey)}</code>` +
+        (resolved.keyLocked ? '\n\n🔒 Задан в .env, кнопкой не меняется.' : ''),
+      keyboard: resolved.keyLocked
+        ? new InlineKeyboard().text('🔍 Проверить', 'check-key').row().text('← Назад', 'main')
+        : new InlineKeyboard()
+            .text('🔍 Проверить', 'check-key')
+            .text('✏️ Изменить', 'edit-key')
+            .row()
+            .text('← Назад', 'main'),
+    })
+  })
+
+  bot.callbackQuery('check-key', async (ctx) => {
+    await ctx.answerCallbackQuery('Проверяю…')
+    try {
+      const response = await fetch('https://openrouter.ai/api/v1/key', {
+        headers: { authorization: `Bearer ${resolved.openrouterKey}` },
+      })
+      const data = (await response.json()) as { data?: { usage?: number; limit?: number | null } }
+      const info = data.data
+        ? `истрачено $${(data.data.usage ?? 0).toFixed(2)}, лимит ${data.data.limit ?? 'не задан'}`
+        : 'ключ не принят'
+      await ctx.reply(response.ok && data.data ? `✅ Ключ живой: ${info}` : `❌ ${info}`)
+    } catch (error) {
+      await ctx.reply(`❌ Не смог проверить: ${error instanceof Error ? error.message : error}`)
+    }
+  })
+
+  bot.callbackQuery('edit-key', async (ctx) => {
+    pending = 'key'
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        'Пришли ключ с <a href="https://openrouter.ai/keys">openrouter.ai/keys</a>.\n\n' +
+        '🔒 Сообщение с ключом я удалю сразу после сохранения, чтобы он не остался в переписке.\n\n' +
+        'Совет: выпусти ключ с лимитом трат — если утечёт, ущерб будет ограничен суммой.',
+      keyboard: new InlineKeyboard().text('← Отмена', 'key'),
+    })
+  })
+
+  bot.callbackQuery('queue', async (ctx) => {
+    const keyboard = new InlineKeyboard()
+    for (const hours of [6, 12, 24, 48]) {
+      keyboard.text(
+        `${hours === settings.queueMaxAgeHours ? '✅ ' : ''}${hours} ч`,
+        `set-queue-age-${hours}`,
+      )
+    }
+    keyboard.row()
+    for (const size of [5, 10, 20, 50]) {
+      keyboard.text(`${size === settings.queueMaxSize ? '✅ ' : ''}${size} шт`, `set-queue-size-${size}`)
+    }
+    await ctx.answerCallbackQuery()
+    await render(ctx, {
+      text:
+        `<b>Очередь на одобрение</b>\n\n` +
+        `Сейчас в очереди: ${queueSize()}\n\n` +
+        `Пост, на который не ответили за <b>${settings.queueMaxAgeHours} ч</b>, уходит сам.\n` +
+        `Больше <b>${settings.queueMaxSize}</b> в очереди не копится — старые вылетают.\n\n` +
+        `Верхний ряд — срок, нижний — потолок.`,
+      keyboard: keyboard.row().text('🗑 Очистить сейчас', 'queue-clear').row().text('← Назад', 'main'),
+    })
+  })
+
+  bot.callbackQuery(/^set-queue-age-(\d+)$/, async (ctx) => {
+    setSetting('queueMaxAgeHours', Number(ctx.match![1]))
+    await ctx.answerCallbackQuery('Срок изменён')
+    await render(ctx, mainScreen())
+  })
+
+  bot.callbackQuery(/^set-queue-size-(\d+)$/, async (ctx) => {
+    setSetting('queueMaxSize', Number(ctx.match![1]))
+    await ctx.answerCallbackQuery('Потолок изменён')
+    await render(ctx, mainScreen())
+  })
+
+  bot.callbackQuery('queue-clear', async (ctx) => {
+    const removed = pruneQueue(0, 0, true)
+    await ctx.answerCallbackQuery(`Выброшено: ${removed}`)
+    await render(ctx, mainScreen(`🗑 Очередь очищена: ${removed} постов`))
+  })
+
+  bot.callbackQuery('toggle-autopost', async (ctx) => {
+    setSetting('autopost', !settings.autopost)
+    await ctx.answerCallbackQuery(
+      settings.autopost ? 'Публикую сразу' : 'Буду спрашивать перед публикацией',
+    )
+    await render(ctx, mainScreen())
+  })
+
+  // --- Одобрение постов ---
+
+  bot.callbackQuery(/^ok-(\d+)$/, async (ctx) => {
+    const item = takeQueued(Number(ctx.match![1]))
+    if (!item) {
+      await ctx.answerCallbackQuery('Этот пост уже обработан')
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined })
+      return
+    }
+
+    try {
+      await publishByFileId(item.text, item.file_id, item.media_kind)
+      await ctx.answerCallbackQuery('Опубликовано')
+      await ctx.editMessageReplyMarkup({
+        reply_markup: new InlineKeyboard().text('✅ Опубликовано', 'noop'),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      log.error('публикация из очереди', error)
+      await ctx.answerCallbackQuery('Не вышло')
+      await ctx.reply(`❌ Не смог опубликовать: ${message}`)
+    }
+  })
+
+  bot.callbackQuery(/^no-(\d+)$/, async (ctx) => {
+    takeQueued(Number(ctx.match![1]))
+    await ctx.answerCallbackQuery('Пропущено')
+    await ctx.editMessageReplyMarkup({
+      reply_markup: new InlineKeyboard().text('🗑 Пропущено', 'noop'),
+    })
+  })
+
+  bot.callbackQuery('noop', (ctx) => ctx.answerCallbackQuery())
+
   bot.callbackQuery('toggle-pause', async (ctx) => {
     setSetting('paused', !settings.paused)
     await ctx.answerCallbackQuery(settings.paused ? 'Поставлено на паузу' : 'Работает')
@@ -235,6 +408,28 @@ export function startPanel(): void {
     const value = ctx.message.text.trim()
     const kind = pending
     pending = null
+
+    // Ключ стираем из переписки сразу: это единственное место, где он реально
+    // мог бы утечь — на серверах Telegram история хранится вечно.
+    if (kind === 'key') {
+      setSetting('openrouterKey', value)
+      try {
+        await ctx.api.deleteMessage(ctx.chat.id, ctx.message.message_id)
+      } catch {
+        await ctx.reply('⚠️ Не смог удалить сообщение с ключом — сотри его вручную.')
+      }
+      const screen = mainScreen(`🔑 Ключ сохранён: <code>${mask(value)}</code>`)
+      await ctx.reply(screen.text, { parse_mode: 'HTML', reply_markup: screen.keyboard })
+      return
+    }
+
+    if (kind === 'channel') {
+      const channel = value.startsWith('@') || value.startsWith('-') ? value : `@${value}`
+      setSetting('targetChannel', channel)
+      const screen = mainScreen(`📢 Канал: ${channel}`)
+      await ctx.reply(screen.text, { parse_mode: 'HTML', reply_markup: screen.keyboard })
+      return
+    }
 
     if (kind === 'tg' || kind === 'rss') {
       const clean =

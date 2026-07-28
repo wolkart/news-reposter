@@ -1,3 +1,4 @@
+import { env } from './env.ts'
 import { readSettings, writeSetting } from './store.ts'
 import type { ImageMode } from './types.ts'
 
@@ -22,6 +23,34 @@ const defaults = {
 
   /** Пауза: прогоны не запускаются, панель работает */
   paused: false,
+
+  /**
+   * true  — публикуем сразу.
+   * false — присылаем готовый пост админу с кнопками «Опубликовать / Пропустить».
+   */
+  autopost: true,
+
+  /**
+   * Часы, через которые неотвеченный пост уходит из очереди сам.
+   * Без этого очередь растёт бесконечно: за двое суток простоя набежало 35 штук.
+   * 0 — не выбрасывать никогда.
+   */
+  queueMaxAgeHours: 24,
+
+  /** Потолок очереди. Переполнилась — самые старые вылетают. 0 — без потолка. */
+  queueMaxSize: 20,
+
+  /** Куда публикуем. Пусто — берётся TARGET_CHANNEL из .env. */
+  targetChannel: '',
+
+  /** Ключ OpenRouter. Пусто — берётся OPENROUTER_API_KEY из .env. */
+  openrouterKey: '',
+
+  /**
+   * Если текст из ленты короче этого — идём на страницу и дочитываем статью.
+   * Многие ленты отдают анонс на 150 символов. 0 — не дочитывать никогда.
+   */
+  enrichBelowChars: 600,
 
   /** Максимум публикаций за один прогон — предохранитель от лавины */
   maxPostsPerRun: 3,
@@ -95,4 +124,24 @@ Object.assign(settings, readSettings())
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
   settings[key] = value
   writeSetting(key, value)
+}
+
+/**
+ * Значения, которые можно задать двумя путями: строкой в .env (для тех, кто
+ * ставит руками) или кнопкой в панели (для всех остальных). .env перебивает.
+ */
+export const resolved = {
+  get targetChannel(): string {
+    return env.targetChannel ?? settings.targetChannel
+  },
+  get openrouterKey(): string {
+    return env.openrouterKey ?? settings.openrouterKey
+  },
+  /** Задано в .env — панель не должна предлагать это менять. */
+  get channelLocked(): boolean {
+    return Boolean(env.targetChannel)
+  },
+  get keyLocked(): boolean {
+    return Boolean(env.openrouterKey)
+  },
 }

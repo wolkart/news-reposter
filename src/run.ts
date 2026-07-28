@@ -1,12 +1,15 @@
 import { log } from './log.ts'
-import { settings } from './settings.ts'
-import { isSeen, markSeen, seenCount, startRun } from './store.ts'
+import { resolved, settings } from './settings.ts'
+import { isSeen, markSeen, pruneQueue, seenCount, startRun } from './store.ts'
 import { readTelegram } from './sources/telegram.ts'
 import { readRss } from './sources/rss.ts'
+import { InlineKeyboard } from 'grammy'
 import { rewrite } from './llm.ts'
 import { resolveImage } from './image.ts'
-import { notifyAdmin, publish } from './telegram-api.ts'
-import type { Post } from './types.ts'
+import { enrich } from './article.ts'
+import { notifyAdmin, publish, sendPreview } from './telegram-api.ts'
+import { enqueue, setQueuedFile, takeQueued } from './store.ts'
+import type { Media, Post } from './types.ts'
 
 /** Читает все источники параллельно. Упавший источник не роняет прогон. */
 async function collect(): Promise<Post[]> {
@@ -42,6 +45,35 @@ function hasEnoughText(post: Post): boolean {
   return `${post.title ?? ''} ${post.text}`.trim().length >= settings.minTextChars
 }
 
+/**
+ * Кладёт пост в очередь и показывает его админу с кнопками.
+ * Строку в очереди создаём до отправки: её id нужен для callback_data кнопок.
+ */
+async function queueForApproval(post: Post, text: string, media: Media | null): Promise<void> {
+  const id = enqueue({
+    post_id: post.id,
+    source: post.source,
+    text,
+    file_id: null,
+    media_kind: null,
+  })
+
+  const keyboard = new InlineKeyboard()
+    .text('✅ Опубликовать', `ok-${id}`)
+    .text('🗑 Пропустить', `no-${id}`)
+
+  try {
+    const { fileId, kind } = await sendPreview(text, media, post.source, keyboard)
+    setQueuedFile(id, fileId, kind)
+  } catch (error) {
+    // Превью не ушло — строка в очереди осталась бы сиротой: одобрить её
+    // нечем, сообщения с кнопками не существует. Убираем и пробрасываем
+    // выше, чтобы пост не пометился обработанным и повторился.
+    takeQueued(id)
+    throw error
+  }
+}
+
 export type RunResult = { found: number; published: number; error?: string }
 
 export async function runOnce(dryRun = false): Promise<RunResult> {
@@ -50,6 +82,21 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
   let fresh: Post[] = []
 
   try {
+    // Без этих двух работать не с чем. Сообщаем внятно, а не падаем на 401.
+    const gaps: string[] = []
+    if (!resolved.openrouterKey) gaps.push('ключ OpenRouter')
+    if (!resolved.targetChannel) gaps.push('канал для публикации')
+    if (gaps.length > 0) {
+      const message = `Не задано: ${gaps.join(' и ')}. Открой панель бота и заполни.`
+      log.error(message)
+      finish(0, 0, message)
+      return { found: 0, published: 0, error: message }
+    }
+
+    // Чистим протухшее в очереди одобрения, иначе она растёт без предела.
+    const dropped = pruneQueue(settings.queueMaxAgeHours, settings.queueMaxSize)
+    if (dropped > 0) log.info(`из очереди одобрения выброшено ${dropped} (истёк срок или переполнение)`)
+
     log.step(1, 4, `читаю источники (${settings.sources.telegram.length} tg, ${settings.sources.rss.length} rss)`)
     const posts = await collect()
 
@@ -98,15 +145,24 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
     for (const [index, post] of fresh.entries()) {
       const tag = `${index + 1}/${fresh.length} ${post.id}`
       try {
+        // Лента дала огрызок — идём на страницу и дочитываем статью целиком.
+        if (settings.enrichBelowChars > 0) {
+          post.text = await enrich(post.text, post.url, settings.enrichBelowChars)
+        }
+
         const text = await rewrite(post)
         const media = await resolveImage(post, settings.imageChain)
+        const what = media ? `${media.kind}/${media.origin}` : 'без медиа'
 
         if (dryRun) {
-          log.info(`  ${tag} [dry] ${media ? `${media.kind}/${media.origin}` : 'без медиа'}`)
+          log.info(`  ${tag} [dry] ${what}`)
           console.log(`\n--- ${post.source} ---\n${text}\n`)
-        } else {
+        } else if (settings.autopost) {
           await publish(text, media)
-          log.info(`  ${tag} ✓ ${media ? `${media.kind}/${media.origin}` : 'текстом'}`)
+          log.info(`  ${tag} ✓ ${what}`)
+        } else {
+          await queueForApproval(post, text, media)
+          log.info(`  ${tag} → на одобрение (${what})`)
         }
 
         // Помечаем только после успеха: упало — попробуем в следующий прогон.
@@ -117,11 +173,12 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
       }
     }
 
-    log.step(4, 4, `опубликовано ${published} из ${fresh.length}`)
+    const verb = settings.autopost || dryRun ? 'опубликовано' : 'отправлено на одобрение'
+    log.step(4, 4, `${verb} ${published} из ${fresh.length}`)
     finish(posts.length, published)
 
     if (!dryRun && published < fresh.length) {
-      await notifyAdmin(`⚠️ Опубликовано ${published} из ${fresh.length}. Подробности в логе.`)
+      await notifyAdmin(`⚠️ Обработано ${published} из ${fresh.length}. Подробности в логе.`)
     }
 
     return { found: posts.length, published }

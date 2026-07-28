@@ -37,10 +37,15 @@ function optional(name: string): string | undefined {
 }
 
 export const env = {
+  // Только эти двое обязательны: без них не поднимется панель,
+  // а всё остальное настраивается уже в ней.
   botToken: required('TELEGRAM_BOT_TOKEN'),
-  targetChannel: required('TARGET_CHANNEL'),
   adminChatId: required('ADMIN_CHAT_ID'),
-  openrouterKey: required('OPENROUTER_API_KEY'),
+
+  // Заданы здесь — перебивают то, что выставлено в панели.
+  targetChannel: optional('TARGET_CHANNEL'),
+  openrouterKey: optional('OPENROUTER_API_KEY'),
+
   pexelsKey: optional('PEXELS_API_KEY'),
   geminiKey: optional('GEMINI_API_KEY'),
   dbPath: optional('DB_PATH') ?? 'data/reposter.db',

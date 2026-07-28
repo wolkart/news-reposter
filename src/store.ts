@@ -28,6 +28,18 @@ db.exec(`
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
   ) STRICT;
+
+  -- Очередь на одобрение. Медиа не храним: держим file_id превью,
+  -- которое Telegram уже принял, и публикуем по нему же.
+  CREATE TABLE IF NOT EXISTS queue (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id    TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    file_id    TEXT,
+    media_kind TEXT,
+    created_at TEXT NOT NULL
+  ) STRICT;
 `)
 
 const selectSeen = db.prepare('SELECT 1 FROM seen WHERE id = ?')
@@ -94,4 +106,80 @@ export function readSettings(): Record<string, unknown> {
 
 export function writeSetting(key: string, value: unknown): void {
   upsertSetting.run(key, JSON.stringify(value))
+}
+
+// --- Очередь на одобрение ---
+
+export type QueueItem = {
+  id: number
+  post_id: string
+  source: string
+  text: string
+  file_id: string | null
+  media_kind: 'photo' | 'video' | null
+}
+
+const insertQueued = db.prepare(
+  'INSERT INTO queue (post_id, source, text, file_id, media_kind, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+)
+const selectQueued = db.prepare('SELECT * FROM queue WHERE id = ?')
+const deleteQueued = db.prepare('DELETE FROM queue WHERE id = ?')
+const countQueued = db.prepare('SELECT COUNT(*) AS n FROM queue')
+
+export function enqueue(item: Omit<QueueItem, 'id'>): number {
+  const { lastInsertRowid } = insertQueued.run(
+    item.post_id,
+    item.source,
+    item.text,
+    item.file_id,
+    item.media_kind,
+    new Date().toISOString(),
+  )
+  return Number(lastInsertRowid)
+}
+
+const updateQueuedFile = db.prepare('UPDATE queue SET file_id = ?, media_kind = ? WHERE id = ?')
+
+export function setQueuedFile(
+  id: number,
+  fileId: string | null,
+  kind: 'photo' | 'video' | null,
+): void {
+  updateQueuedFile.run(fileId, kind, id)
+}
+
+export function takeQueued(id: number): QueueItem | undefined {
+  const row = selectQueued.get(id) as QueueItem | undefined
+  if (row) deleteQueued.run(id)
+  return row
+}
+
+export function queueSize(): number {
+  return (countQueued.get() as { n: number }).n
+}
+
+const dropOld = db.prepare('DELETE FROM queue WHERE created_at < ?')
+const dropExcess = db.prepare(
+  'DELETE FROM queue WHERE id NOT IN (SELECT id FROM queue ORDER BY id DESC LIMIT ?)',
+)
+
+/**
+ * Выбрасывает из очереди то, на что не ответили.
+ * Возвращает, сколько выкинуто — строкой в лог, чтобы пропажа не была тихой.
+ */
+export function pruneQueue(maxAgeHours: number, maxSize: number, clearAll = false): number {
+  if (clearAll) return Number(db.prepare('DELETE FROM queue').run().changes)
+
+  let removed = 0
+
+  if (maxAgeHours > 0) {
+    const cutoff = new Date(Date.now() - maxAgeHours * 3600_000).toISOString()
+    removed += Number(dropOld.run(cutoff).changes)
+  }
+
+  if (maxSize > 0) {
+    removed += Number(dropExcess.run(maxSize).changes)
+  }
+
+  return removed
 }

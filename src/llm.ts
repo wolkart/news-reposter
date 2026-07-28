@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { settings } from './settings.ts'
+import { resolved, settings } from './settings.ts'
 import type { Post } from './types.ts'
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
@@ -12,7 +12,7 @@ async function complete(system: string, user: string, model = settings.model): P
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${env.openrouterKey}`,
+      authorization: `Bearer ${resolved.openrouterKey}`,
       'content-type': 'application/json',
       'x-openrouter-title': 'news-reposter',
     },
