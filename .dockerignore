@@ -3,4 +3,5 @@
 data/
 node_modules/
 BACKLOG.md
+CLAUDE.md
 *.log
