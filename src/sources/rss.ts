@@ -162,6 +162,7 @@ export async function readRss(feedUrl: string): Promise<Post[]> {
 
     posts.push({
       id: `rss:${guid ? hash(guid) : hash(link)}`,
+      feed: `rss:${feedUrl}`,
       source: feedTitle,
       title,
       text: clean,

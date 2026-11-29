@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard, InputFile } from 'grammy'
+import { Bot, GrammyError, HttpError, InlineKeyboard, InputFile } from 'grammy'
 import { env } from './env.ts'
 import { log } from './log.ts'
 import { resolved } from './settings.ts'
@@ -6,10 +6,28 @@ import { escapeHtml } from './html.ts'
 import type { Media } from './types.ts'
 
 /** Один экземпляр на процесс: сюда же позже подключится панель настроек. */
-export const bot = new Bot(env.botToken)
+export const bot = new Bot(
+  env.botToken,
+  env.telegramApiRoot ? { client: { apiRoot: env.telegramApiRoot } } : undefined,
+)
 
 /** Лимит подписи к медиа в Telegram. Текст длиннее уходит отдельным сообщением. */
 const CAPTION_LIMIT = 1024
+
+/** Коды Telegram об отказе по самому файлу. Границы слова нужны, чтобы
+ *  CHAT_SEND_MEDIA_FORBIDDEN (это про права в канале) сюда не попал. */
+const FILE_REFUSAL =
+  /\b(PHOTO|IMAGE|VIDEO|MEDIA)_|file is too big|file must be non-empty|wrong file identifier|wrong type of the web page content|failed to get HTTP URL content/i
+
+/**
+ * Дело в файле — или не в нём? Обрыв сети, лимит запросов и нехватка прав
+ * проходят или чинятся, и выкидывать из-за них картинку нельзя: пост повторится.
+ */
+function isFileRefusal(error: unknown): boolean {
+  if (!(error instanceof GrammyError)) return false
+  if (error.error_code === 413) return true
+  return error.error_code === 400 && FILE_REFUSAL.test(error.description)
+}
 
 export async function publish(text: string, media: Media | null): Promise<void> {
   const chat = resolved.targetChannel
@@ -18,24 +36,26 @@ export async function publish(text: string, media: Media | null): Promise<void> 
     const file = new InputFile(media.data)
     const fits = text.length <= CAPTION_LIMIT
 
+    let accepted = false
     try {
       if (media.kind === 'video') {
         await bot.api.sendVideo(chat, file, fits ? { caption: text } : {})
       } else {
         await bot.api.sendPhoto(chat, file, fits ? { caption: text } : {})
       }
-
-      // Текст не влез в подпись — досылаем отдельным сообщением, ничего не теряя.
-      if (!fits) {
-        await bot.api.sendMessage(chat, text, { link_preview_options: { is_disabled: true } })
-      }
-      return
+      accepted = true
     } catch (error) {
+      if (!isFileRefusal(error)) throw error
+
       // Telegram придирчив к медиа: PHOTO_INVALID_DIMENSIONS на баннерах,
       // отказы по весу и формату. Картинка — дополнение, пост — суть,
       // поэтому падаем на текст, а не теряем публикацию целиком.
       log.warn(`медиа не принято, публикую текстом: ${error instanceof Error ? error.message : error}`)
     }
+
+    // Текст влез в подпись — всё уже в канале. Не влез — досылаем ниже
+    // отдельным сообщением, ничего не теряя.
+    if (accepted && fits) return
   }
 
   await bot.api.sendMessage(chat, text, { link_preview_options: { is_disabled: true } })
@@ -64,7 +84,9 @@ export async function sendPreview(
     const file = new InputFile(media.data)
     const caption = fits
       ? header + safeText
-      : header + safeText.slice(0, CAPTION_LIMIT - header.length - 1) + '…'
+      : // Обрезка могла прийтись на середину «&amp;»: такой огрызок Telegram
+        // отклоняет вместе с сообщением, и пост повторялся бы без конца.
+        header + safeText.slice(0, CAPTION_LIMIT - header.length - 1).replace(/&[a-z]*$/, '') + '…'
     const options = { caption, parse_mode: 'HTML' as const, reply_markup: keyboard }
 
     try {
@@ -76,6 +98,11 @@ export async function sendPreview(
       const message = await bot.api.sendPhoto(env.adminChatId, file, options)
       return { fileId: message.photo.at(-1)?.file_id ?? null, kind: 'photo' }
     } catch (error) {
+      // Здесь пробрасываем только отказы Telegram и сети не по файлу. Прочее —
+      // разбор ответа уже принятого превью (ролик без звука приходит анимацией,
+      // без поля video): проброс слал бы то же превью каждый прогон.
+      const fromTelegram = error instanceof GrammyError || error instanceof HttpError
+      if (fromTelegram && !isFileRefusal(error)) throw error
       log.warn(`медиа не принято, показываю текстом: ${error instanceof Error ? error.message : error}`)
     }
   }

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	>
+
+<channel>
+	<title>Garden News &amp; Allotment Notes | Example Gazette</title>
+	<atom:link href="https://example.com/category/garden/feed/" rel="self" type="application/rss+xml" />
+	<link>https://example.com/category/garden/</link>
+	<description>Invented gardening notes for tests</description>
+	<lastBuildDate>Sun, 29 Nov 2026 17:59:24 +0000</lastBuildDate>
+	<language>en-US</language>
+	<sy:updatePeriod>
+	hourly	</sy:updatePeriod>
+	<sy:updateFrequency>
+	1	</sy:updateFrequency>
+	<generator>https://example.org/?v=1.0</generator>
+
+<image>
+	<url>https://example.com/wp-content/uploads/2015/02/favicon.png?w=32</url>
+	<title>Garden News &amp; Allotment Notes | Example Gazette</title>
+	<link>https://example.com/category/garden/</link>
+	<width>32</width>
+	<height>32</height>
+</image> 
+	<item>
+		<title>Seed catalogue goes back to paper after three seasons online</title>
+		<link>https://example.com/2026/11/29/seed-catalogue-back-on-paper/</link>
+		
+		<dc:creator><![CDATA[Robin Sample]]></dc:creator>
+		<pubDate>Sun, 29 Nov 2026 15:36:00 +0000</pubDate>
+				<category><![CDATA[Garden]]></category>
+		<category><![CDATA[Seeds]]></category>
+		<category><![CDATA[Printing]]></category>
+		<category><![CDATA[catalogue]]></category>
+		<category><![CDATA[Growers Society]]></category>
+		<category><![CDATA[winter reading]]></category>
+		<guid isPermaLink="false">https://example.com/?p=1003</guid>
+
+					<description><![CDATA[Members said the printed booklet was easier to scribble in, so the society will mail it again from January.]]></description>
+		
+		
+		
+			</item>
+<item>
+		<title>Why the greenhouse thermometer now has a ‘second opinion’</title>
+		<link>https://example.com/2026/11/28/greenhouse-thermometer-second-opinion/</link>
+		
+		<dc:creator><![CDATA[Alex Placeholder]]></dc:creator>
+		<pubDate>Sat, 28 Nov 2026 20:45:00 +0000</pubDate>
+				<category><![CDATA[Garden]]></category>
+		<category><![CDATA[Greenhouse]]></category>
+		<category><![CDATA[Weather]]></category>
+		<guid isPermaLink="false">https://example.com/?p=1002</guid>
+
+					<description><![CDATA[Two readings that never matched led the growers to hang a spare gauge by the door and compare notes weekly.]]></description>
+		
+		
+		
+			</item>
+<item>
+		<title>Volunteers map every water butt, and find two ‘lost’ ones</title>
+		<link>https://example.com/2026/11/28/volunteers-map-water-butts/</link>
+		
+		<dc:creator><![CDATA[Alex Placeholder]]></dc:creator>
+		<pubDate>Sat, 28 Nov 2026 17:46:47 +0000</pubDate>
+				<category><![CDATA[Garden]]></category>
+		<category><![CDATA[Water]]></category>
+		<category><![CDATA[Volunteers]]></category>
+		<category><![CDATA[Maps]]></category>
+		<guid isPermaLink="false">https://example.com/?p=1001</guid>
+
+					<description><![CDATA[A weekend walk with clipboards turned up barrels that nobody had emptied or even remembered for years.]]></description>
+		
+		
+		
+			</item>
+	</channel>
+</rss>

@@ -43,6 +43,7 @@ export async function readTelegram(channel: string): Promise<Post[]> {
 
     posts.push({
       id: `tg:${postId}`,
+      feed: `tg:${handle}`,
       source: block.match(AUTHOR)?.[1]?.trim() || handle,
       text,
       url: dateMatch[1] ?? url,

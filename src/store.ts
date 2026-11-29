@@ -8,12 +8,22 @@ mkdirSync(dirname(env.dbPath), { recursive: true })
 
 const db = new DatabaseSync(env.dbPath)
 
+// Спрашиваем до создания таблиц: потом базу прежней версии не отличить.
+const knewSources =
+  db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'read_sources'").get() !== undefined
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS seen (
     id           TEXT PRIMARY KEY,
     source       TEXT NOT NULL,
     published_at TEXT,
     seen_at      TEXT NOT NULL
+  ) STRICT;
+
+  -- Какие источники уже читали. Отдельно от seen: один и тот же пост бывает
+  -- в двух лентах, а в seen он записан один раз.
+  CREATE TABLE IF NOT EXISTS read_sources (
+    feed TEXT PRIMARY KEY
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS runs (
@@ -42,6 +52,31 @@ db.exec(`
   ) STRICT;
 `)
 
+// Пустая строка вместо адреса — метка «память от прежней версии»: посты в ней
+// есть, а откуда они, неизвестно. Без метки после обновления все источники
+// сочлись бы новыми, и свежие посты молча пропали бы.
+if (!knewSources) {
+  db.exec("INSERT INTO read_sources SELECT '' WHERE EXISTS (SELECT 1 FROM seen)")
+}
+
+const selectSource = db.prepare('SELECT 1 FROM read_sources WHERE feed = ?')
+const insertSource = db.prepare('INSERT OR IGNORE INTO read_sources (feed) VALUES (?)')
+const deleteSource = db.prepare('DELETE FROM read_sources WHERE feed = ?')
+
+export function isSourceRead(feed: string): boolean {
+  return selectSource.get(feed) !== undefined
+}
+
+export function hasOldMemory(): boolean {
+  return isSourceRead('')
+}
+
+/** Принимает источники памяти прежней версии за уже читанные. Один раз. */
+export function adoptSources(feeds: string[]): void {
+  for (const feed of feeds) insertSource.run(feed)
+  deleteSource.run('')
+}
+
 const selectSeen = db.prepare('SELECT 1 FROM seen WHERE id = ?')
 const insertSeen = db.prepare(
   'INSERT OR IGNORE INTO seen (id, source, published_at, seen_at) VALUES (?, ?, ?, ?)',
@@ -55,6 +90,7 @@ export function isSeen(id: string): boolean {
 }
 
 export function markSeen(post: Post): void {
+  insertSource.run(post.feed)
   insertSeen.run(post.id, post.source, post.publishedAt.toISOString(), new Date().toISOString())
 }
 
@@ -148,8 +184,12 @@ export function setQueuedFile(
   updateQueuedFile.run(fileId, kind, id)
 }
 
+export function getQueued(id: number): QueueItem | undefined {
+  return selectQueued.get(id) as QueueItem | undefined
+}
+
 export function takeQueued(id: number): QueueItem | undefined {
-  const row = selectQueued.get(id) as QueueItem | undefined
+  const row = getQueued(id)
   if (row) deleteQueued.run(id)
   return row
 }

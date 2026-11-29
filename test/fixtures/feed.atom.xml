@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?><feed
+	xmlns="http://www.w3.org/2005/Atom"
+	xmlns:thr="http://purl.org/syndication/thread/1.0"
+	xml:lang="en-US"
+	>
+	<title type="text">Town | Sample Review</title>
+	<subtitle type="text">Sample Review is an invented publication. Nothing printed here happened; the feed exists so that a parser has something to read.</subtitle>
+
+	<updated>2026-11-28T18:54:58+00:00</updated>
+
+	<link rel="alternate" type="text/html" href="https://example.org/town" />
+	<id>https://example.org/rss/town/index.xml</id>
+	<link rel="self" type="application/atom+xml" href="https://example.org/rss/town/index.xml" />
+
+	<icon>https://example.org/wp-content/uploads/sites/2/2025/01/rss-large.png?w=150&amp;h=150&amp;crop=1</icon>
+		<entry>
+			
+			<author>
+				<name>Jamie O’Sample</name>
+			</author>
+			
+			<title type="html"><![CDATA[Night bus drivers get a thermos shelf, and passengers want one too]]></title>
+			<link rel="alternate" type="text/html" href="https://example.org/tech/3001/night-bus-thermos-shelf" />
+			<id>https://example.org/?p=3001</id>
+			<updated>2026-11-28T13:54:58-05:00</updated>
+			<published>2026-11-28T13:54:58-05:00</published>
+			<category scheme="https://example.org" term="Town" /><category scheme="https://example.org" term="Transport" /><category scheme="https://example.org" term="Buses" /><category scheme="https://example.org" term="News" /><category scheme="https://example.org" term="Drivers" /><category scheme="https://example.org" term="Daily life" />
+							<summary type="html"><![CDATA[Depot staff have fitted a small wooden rack beside the wheel on three late routes. It holds one flask and a folded timetable. Riders noticed within a week, and a few have written in to ask for [&#8230;]]]></summary>
+			
+							<content type="html">
+											<![CDATA[
+
+						
+<figure>
+
+<img alt="Wooden flask rack next to a steering wheel" data-caption="" data-portal-copyright="Photo: Sam Example / Sample Review" data-has-syndication-rights="1" src="https://example.org/wp-content/uploads/sites/2/2026/03/flask-rack-7.jpg?quality=90&#038;strip=all&#038;crop=0,0,100,100" />
+	<figcaption>
+		</figcaption>
+</figure>
+<p class="wp-block-paragraph"><em><a href="https://example.org/notes/depot-bulletin/">Depot Bulletin</a></em> printed a sketch of the rack last week, and the drivers who asked for it say the idea is older than the sketch. <a href="https://example.org/2026/11/flask-rack-sketch.html">The drawing shows two screws and a strap</a>, nothing more. Each rack took an afternoon to fit, and the note pinned above it reads:</p>
+<blockquote class="wp-block-quote is-layout-flow wp-block-quote-is-layout-flow">
+<p class="wp-block-paragraph">Lids closed while the bus is moving. Cups stay in your bag until the stop.</p>
+</blockquote>
+<p class="wp-block-paragraph">Underneath, in pencil:</p>
+<blockquote class="wp-block-quote is-layout-flow wp-block-quote-is-layout-flow">
+<p class="wp-block-paragraph">Whoever borrowed the green flask, the late shift would like it back.</p>
+</blockquote>
+<p class="wp-block-paragraph">A fourth route may follow after the holidays, although the carpenter says the cab there is narrower and y …</p>
+<p><a href="https://example.org/tech/3001/night-bus-thermos-shelf">Continue reading on Sample Review.</a></p>
+						]]>
+									</content>
+			
+					</entry>
+<entry>
+			
+			<author>
+				<name>Morgan Example</name>
+			</author>
+			
+			<title type="html"><![CDATA[I tried to keep a sourdough diary and ended up timing my kettle]]></title>
+			<link rel="alternate" type="text/html" href="https://example.org/tech/3002/sourdough-diary-kettle" />
+			<id>https://example.org/?p=3002</id>
+			<updated>2026-11-25T16:43:14-05:00</updated>
+			<published>2026-11-27T09:00:00-05:00</published>
+			<category scheme="https://example.org" term="Town" /><category scheme="https://example.org" term="Baking" /><category scheme="https://example.org" term="Notebooks" /><category scheme="https://example.org" term="Kitchen" /><category scheme="https://example.org" term="Essays" />
+							<summary type="html"><![CDATA[My plan was simple: write down how the starter looked each morning. By the second week the notebook was mostly about water temperature, the draught from the window and how long [&#8230;]]]></summary>
+			
+							<content type="html">
+											<![CDATA[
+
+						
+<figure>
+
+<img alt="Open notebook beside a jar of starter" data-caption="Notes, day nine. | Photo: Morgan Example / Sample Review" data-portal-copyright="Photo: Morgan Example / Sample Review" data-has-syndication-rights="1" src="https://example.org/wp-content/uploads/sites/2/2026/11/starter-notes.jpg?quality=90&#038;strip=all&#038;crop=0,0,100,100" />
+	<figcaption>
+	Notes, day nine. | Photo: Morgan Example / Sample Review	</figcaption>
+</figure>
+<p class="wp-block-paragraph">It started with <a href="https://example.org/tech/2900/starter-from-a-neighbour">a jar from a neighbour</a> and a promise to feed it before breakfast.</p>
+<p class="wp-block-paragraph">Mornings in my kitchen are not scientific. The window sticks, the radiator is moody, and the only measuring tool I trust is a mug with a chipped rim. Still, I wrote something down every day, even when the entry was just the word "flat" and a drawing of a sad face.</p>
+<p class="wp-block-paragraph">A friend <a href="https://example.org/blog/bread-notes/">had published tidy charts from their own jar</a>, which I admired and could not reproduce. Mine look more like a shopping list that lost its way, with arrows pointing at stains and one page that is pa …</p>
+<p><a href="https://example.org/tech/3002/sourdough-diary-kettle">Continue reading on Sample Review.</a></p>
+						]]>
+									</content>
+			
+					</entry>
+<entry>
+			
+			<author>
+				<name>Jamie O’Sample</name>
+			</author>
+			
+			<title type="html"><![CDATA[The clock on the old depot will keep its ‘wrong’ chime]]></title>
+			<link rel="alternate" type="text/html" href="https://example.org/policy/3003/depot-clock-keeps-chime" />
+			<id>https://example.org/?p=3003</id>
+			<updated>2026-11-26T04:54:40-05:00</updated>
+			<published>2026-11-26T04:54:40-05:00</published>
+			<category scheme="https://example.org" term="Town" /><category scheme="https://example.org" term="Heritage" /><category scheme="https://example.org" term="News" /><category scheme="https://example.org" term="Council" />
+							<summary type="html"><![CDATA[The bell strikes a little after the hour and has done so for as long as anyone can say. Repairers offered to correct it, but neighbours who set their mornings by the late stroke asked [&#8230;]]]></summary>
+			
+							<content type="html">
+											<![CDATA[
+
+						
+<figure>
+
+<img alt="Drawing of a brick clock tower." data-caption="" data-portal-copyright="Image: Sam Example / Sample Review" data-has-syndication-rights="1" src="https://example.org/wp-content/uploads/sites/2/uploads/asset/depot_clock_B.jpg?quality=90&#038;strip=all&#038;crop=0,0,100,100" />
+	<figcaption>
+		</figcaption>
+</figure>
+<p class="wp-block-paragraph">A petition with <a href="https://example.org/notes/signatures">seventy signatures </a>is <a href="https://example.org/files/petition.pdf">on the desk</a> of the council, which had planned to <a href="https://example.org/policy/2901/clock-repair-plan">retime the mechanism</a> during roof work. In a <a href="https://example.org/news/petition-text-%E2%80%99late-bell%E2%80%99.aspx">letter</a> backed by <a href="https://example.org/press/2026/bakers-note">bakers,</a> <a href="https://example.org/news/school-caretaker-note">caretakers</a> <a href="https://example.org/office/2026/11/23_Depot.asp">and drivers</a>, residents describe the late stroke as "the one warning that still leaves time to find your keys and catch the first bus."</p>
+<p class="wp-block-paragraph">The tower <a href="https://example.org/town/2902/tower-closed-for-repairs">closed to visitors </a>after <a href="https://example.org/report/2903/roof-leak">a leak</a> and <a href="https://example.org/town/2904/loose-slates">loose slates</a>, with <a href="https://example.org/news/2905/scaffolding-delay">scaffolding delays</a> and <a href="https://example.org/news/2906/ladder-inspection">a ladder inspection</a> on top. Councillors have now <a href="https://example.org/town/2907/clock-vote">put off the vote</a>, s …</p>
+<p><a href="https://example.org/policy/3003/depot-clock-keeps-chime">Continue reading on Sample Review.</a></p>
+						]]>
+									</content>
+			
+					</entry>
+	</feed>

@@ -1,6 +1,16 @@
 import { log } from './log.ts'
+import { inConflict } from './conflict.ts'
 import { resolved, settings } from './settings.ts'
-import { isSeen, markSeen, pruneQueue, seenCount, startRun } from './store.ts'
+import {
+  adoptSources,
+  hasOldMemory,
+  isSeen,
+  isSourceRead,
+  markSeen,
+  pruneQueue,
+  seenCount,
+  startRun,
+} from './store.ts'
 import { readTelegram } from './sources/telegram.ts'
 import { readRss } from './sources/rss.ts'
 import { InlineKeyboard } from 'grammy'
@@ -40,6 +50,16 @@ async function collect(): Promise<Post[]> {
   return posts
 }
 
+/** Источники, которых в памяти ещё нет: всё, что они отдали сейчас, — архив. */
+function firstReads(posts: Post[], dryRun: boolean): Set<string> {
+  const feeds = new Set(posts.map((post) => post.feed))
+  if (hasOldMemory()) {
+    if (!dryRun && feeds.size > 0) adoptSources([...feeds])
+    return new Set()
+  }
+  return new Set([...feeds].filter((feed) => !isSourceRead(feed)))
+}
+
 /** Хватает ли материала, чтобы переписывать, а не выдумывать. */
 function hasEnoughText(post: Post): boolean {
   return `${post.title ?? ''} ${post.text}`.trim().length >= settings.minTextChars
@@ -76,10 +96,29 @@ async function queueForApproval(post: Post, text: string, media: Media | null): 
 
 export type RunResult = { found: number; published: number; error?: string }
 
+// Замок один на процесс и стоит здесь, а не у планировщика: прогон запускают и
+// расписание, и кнопка. Два сразу взяли бы одни и те же посты — в канале дубли.
+let running = false
+
+export function isRunning(): boolean {
+  return running
+}
+
 export async function runOnce(dryRun = false): Promise<RunResult> {
-  const finish = startRun()
+  if (running) return { found: 0, published: 0 }
+  // Холостой прогон ничего не публикует — ему вторая копия не помеха.
+  if (!dryRun && inConflict()) {
+    log.info('прогон пропущен: бот запущен в другом месте')
+    return { found: 0, published: 0 }
+  }
+
+  // Холостой прогон — проверка: он не должен менять то, что увидит боевой.
+  // Иначе показанные в консоли посты уже никогда не вышли бы в канал.
+  const finish = dryRun ? () => {} : startRun()
+  const remember = dryRun ? () => {} : markSeen
   let published = 0
   let fresh: Post[] = []
+  running = true
 
   try {
     // Без этих двух работать не с чем. Сообщаем внятно, а не падаем на 401.
@@ -94,7 +133,7 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
     }
 
     // Чистим протухшее в очереди одобрения, иначе она растёт без предела.
-    const dropped = pruneQueue(settings.queueMaxAgeHours, settings.queueMaxSize)
+    const dropped = dryRun ? 0 : pruneQueue(settings.queueMaxAgeHours, settings.queueMaxSize)
     if (dropped > 0) log.info(`из очереди одобрения выброшено ${dropped} (истёк срок или переполнение)`)
 
     log.step(1, 4, `читаю источники (${settings.sources.telegram.length} tg, ${settings.sources.rss.length} rss)`)
@@ -102,6 +141,8 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
 
     // Первый прогон: база пустая, значит перед нами весь бэклог источников.
     // Помечаем его прочитанным и ничего не публикуем — иначе канал зальёт архивом.
+    // Единственное, что запоминает и холостой прогон: без этой отметки «новым»
+    // был бы весь архив, и каждая проверка оплачивала бы его переписывание.
     if (seenCount() === 0 && posts.length > 0) {
       for (const post of posts) markSeen(post)
       log.info(`первый прогон: запомнил ${posts.length} постов, публикация начнётся со следующего`)
@@ -113,7 +154,15 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
     }
 
     const cutoff = Date.now() - settings.maxAgeHours * 3600_000
-    const unseen = posts.filter((post) => !isSeen(post.id))
+    // Первое чтение — по каждому источнику, а не только всего бота: источник,
+    // не ответивший на первом прогоне, иначе вывалил бы в канал трое суток.
+    // Холостой прогон такие посты не запоминает, но и не переписывает.
+    const newFeeds = firstReads(posts, dryRun)
+    const backlog = posts.filter((post) => newFeeds.has(post.feed))
+    for (const post of backlog) remember(post)
+    for (const feed of newFeeds) log.info(`  ${feed}: читаю впервые — только запоминаю`)
+
+    const unseen = posts.filter((post) => !newFeeds.has(post.feed) && !isSeen(post.id))
 
     // Слишком старые и слишком короткие помечаем прочитанными, чтобы не
     // перепроверять их в каждом прогоне до конца времён.
@@ -121,7 +170,7 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
     const candidates: Post[] = []
     for (const post of unseen) {
       if (post.publishedAt.getTime() < cutoff || !hasEnoughText(post)) {
-        markSeen(post)
+        remember(post)
         skipped += 1
       } else {
         candidates.push(post)
@@ -178,7 +227,7 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
         }
 
         // Помечаем только после успеха: упало — попробуем в следующий прогон.
-        markSeen(post)
+        remember(post)
         published += 1
       } catch (error) {
         log.error(`  ${tag}`, error)
@@ -200,5 +249,7 @@ export async function runOnce(dryRun = false): Promise<RunResult> {
     finish(fresh.length, published, message)
     if (!dryRun) await notifyAdmin(`❌ Прогон упал\n\n${message}`)
     return { found: 0, published, error: message }
+  } finally {
+    running = false
   }
 }

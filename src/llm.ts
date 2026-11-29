@@ -41,6 +41,39 @@ async function complete(system: string, user: string, model = settings.model): P
   return content
 }
 
+export type KeyCheck =
+  | { ok: true }
+  /** Провайдер ответил отказом. status 0 — такую строку даже не отправить. */
+  | { ok: false; reason: 'rejected'; status: number; detail: string }
+  | { ok: false; reason: 'offline'; detail: string }
+
+/** Спрашивает у выбранного провайдера, рабочий ли ключ. */
+export async function checkKey(key: string): Promise<KeyCheck> {
+  // В заголовок запроса не лезет ничего, кроме видимого ASCII. fetch на такой
+  // строке бросает ошибку, и в её тексте оказался бы сам ключ.
+  if (!/^[\x21-\x7e]+$/.test(key)) {
+    return { ok: false, reason: 'rejected', status: 0, detail: 'в ключе пробелы или посторонние символы' }
+  }
+
+  // У OpenRouter список моделей открыт без ключа и отвечает «всё хорошо» на
+  // любой, поэтому там спрашиваем сведения о самом ключе.
+  const path = settings.provider === 'openrouter' ? '/key' : '/models'
+
+  try {
+    const response = await fetch(`${resolved.baseUrl}${path}`, {
+      headers: { authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (response.ok) return { ok: true }
+    // Часть провайдеров повторяет присланный ключ в тексте отказа.
+    const detail = (await response.text()).replaceAll(key, '…').slice(0, 200)
+    return { ok: false, reason: 'rejected', status: response.status, detail }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    return { ok: false, reason: 'offline', detail }
+  }
+}
+
 /** Собирает то, что уходит модели: у RSS есть заголовок, у Telegram нет. */
 function postBody(post: Post): string {
   return post.title ? `${post.title}\n\n${post.text}` : post.text

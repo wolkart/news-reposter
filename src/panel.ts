@@ -1,15 +1,19 @@
-import { InlineKeyboard } from 'grammy'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { GrammyError, InlineKeyboard } from 'grammy'
 import type { Context } from 'grammy'
 import { env } from './env.ts'
+import { inConflict, noteConflict } from './conflict.ts'
 import { log } from './log.ts'
 import { resolved, settings, setSetting } from './settings.ts'
-import { lastRun, pruneQueue, queueSize, seenCount, takeQueued } from './store.ts'
-import { bot, publishByFileId } from './telegram-api.ts'
+import { getQueued, lastRun, markSeen, pruneQueue, queueSize, seenCount, takeQueued } from './store.ts'
+import { bot, notifyAdmin, publishByFileId } from './telegram-api.ts'
 import { escapeHtml } from './html.ts'
-import { runOnce } from './run.ts'
+import { isRunning, runOnce, type RunResult } from './run.ts'
+import { checkKey, type KeyCheck } from './llm.ts'
 import { PROVIDERS, getProvider } from './providers.ts'
 import { discoverFeed, readRss } from './sources/rss.ts'
 import { readTelegram } from './sources/telegram.ts'
+import type { Post } from './types.ts'
 
 /**
  * Панель настроек. Одно сообщение, которое редактируется на месте, —
@@ -28,6 +32,19 @@ function mask(secret: string): string {
 }
 
 const INTERVALS = [5, 15, 30, 60, 180]
+
+/** Строка над главным экраном после того, как прислали ключ. */
+function keyNotice(key: string, check: KeyCheck): string {
+  if (check.ok) return `🔑 Ключ сохранён: <code>${escapeHtml(mask(key))}</code>`
+
+  const label = escapeHtml(getProvider(settings.provider).label)
+  if (check.reason === 'offline') return `❌ Нет связи с ${label} — ключ не сохранил. Попробуй позже.`
+  if (check.status === 0 || check.status === 401 || check.status === 403) {
+    return '❌ Ключ не принят и не сохранён: проверьте, что скопировали ключ целиком.'
+  }
+  // Лимит запросов или сбой у провайдера — ключ тут ни при чём, так и говорим.
+  return `❌ Ключ не сохранён. ${label} ответил ${check.status}: ${escapeHtml(check.detail)}`
+}
 
 /** notice — строка о том, что только что произошло. Без неё экран выглядит
  *  одинаково до и после действия, и кажется, что кнопка не сработала. */
@@ -100,6 +117,15 @@ function listScreen(kind: 'tg' | 'rss'): { text: string; keyboard: InlineKeyboar
   return { text, keyboard: keyboard.row().text('← Назад', 'main') }
 }
 
+/** Итог прогона, запущенного кнопкой. */
+function runNotice(result: RunResult): string {
+  if (result.error) return `❌ <b>Прогон упал</b>\n${escapeHtml(result.error.slice(0, 200))}`
+  if (result.published > 0) {
+    return `✅ <b>Опубликовано: ${result.published}</b>\nПроверено постов: ${result.found}`
+  }
+  return `✔️ <b>Прогон окончен, публиковать нечего</b>\nПроверено ${result.found} постов — все уже были или не прошли фильтры.`
+}
+
 /** Рисует экран на месте старого сообщения, а не новым. */
 async function render(
   ctx: Context,
@@ -111,12 +137,45 @@ async function render(
       reply_markup: screen.keyboard,
       link_preview_options: { is_disabled: true },
     })
-  } catch {
+  } catch (error) {
     // Текст не изменился — Telegram отвечает ошибкой, это не проблема.
+    if (error instanceof GrammyError && error.description.includes('message is not modified')) return
+
+    // Всё прочее глотать нельзя: для владельца кнопка просто «не работает».
+    const message = error instanceof Error ? error.message : String(error)
+    log.error('отрисовка панели', error)
+    await notifyAdmin(`⚠️ Не смог обновить панель: ${message}`)
   }
 }
 
-export function startPanel(): void {
+/**
+ * Опрос Telegram. Тот же бот, запущенный где-то ещё, — это отказ Conflict:
+ * grammY на нём бросает, и без перехвата процесс падал бы по кругу, а владелец
+ * не знал бы ничего. Отправлять сообщения при конфликте Telegram разрешает.
+ */
+async function poll(conflictRetryMs: number): Promise<void> {
+  for (;;) {
+    try {
+      await bot.start({ onStart: () => log.info('панель запущена, напиши боту /start') })
+      return
+    } catch (error) {
+      if (!(error instanceof GrammyError) || error.error_code !== 409) throw error
+
+      log.error('бот уже запущен в другом месте, пробую снова позже', error)
+      // Пауза длиной в три попытки: живая вторая копия сталкивается с нами раз
+      // в две, и более короткая пауза кончалась бы между отказами.
+      // Одно сообщение на конфликт, а не на каждую попытку: иначе раз в минуту.
+      if (noteConflict(conflictRetryMs * 3)) {
+        await notifyAdmin(
+          '⚠️ Этот бот уже запущен в другом месте. Остановите второй запуск — пока он работает, этот не получает нажатия. Посты не публикую, пока работает другая копия.',
+        )
+      }
+      await sleep(conflictRetryMs)
+    }
+  }
+}
+
+export function startPanel(conflictRetryMs = 60_000): void {
   // Бот слушает только владельца. Всё остальное молча игнорируется.
   bot.use(async (ctx, next) => {
     if (String(ctx.from?.id) === env.adminChatId) await next()
@@ -270,22 +329,22 @@ export function startPanel(): void {
   })
 
   bot.callbackQuery('check-key', async (ctx) => {
-    await ctx.answerCallbackQuery('Проверяю…')
-    try {
-      // Дёргаем список моделей — этот метод есть у всех совместимых провайдеров.
-      const response = await fetch(`${resolved.baseUrl}/models`, {
-        headers: { authorization: `Bearer ${resolved.apiKey}` },
-        signal: AbortSignal.timeout(15_000),
-      })
-      const body = (await response.text()).slice(0, 200)
-      await ctx.reply(
-        response.ok
-          ? `✅ Ключ принят, ${getProvider(settings.provider).label} отвечает`
-          : `❌ ${response.status}: ${body}`,
-      )
-    } catch (error) {
-      await ctx.reply(`❌ Не смог проверить: ${error instanceof Error ? error.message : error}`)
+    if (!resolved.apiKey) {
+      await ctx.answerCallbackQuery()
+      await ctx.reply('❌ ключ не задан')
+      return
     }
+
+    await ctx.answerCallbackQuery('Проверяю…')
+    const check = await checkKey(resolved.apiKey)
+    const label = getProvider(settings.provider).label
+    await ctx.reply(
+      check.ok
+        ? `✅ Ключ принят, ${label} отвечает`
+        : check.reason === 'offline'
+          ? `❌ Не смог проверить: ${check.detail}`
+          : `❌ ${check.status || 'ключ'}: ${check.detail}`,
+    )
   })
 
   bot.callbackQuery('edit-key', async (ctx) => {
@@ -413,7 +472,9 @@ export function startPanel(): void {
   // --- Одобрение постов ---
 
   bot.callbackQuery(/^ok-(\d+)$/, async (ctx) => {
-    const item = takeQueued(Number(ctx.match![1]))
+    const id = Number(ctx.match![1])
+    // Только читаем: убери пост из очереди сейчас — и сбой публикации потеряет его.
+    const item = getQueued(id)
     if (!item) {
       await ctx.answerCallbackQuery('Этот пост уже обработан')
       await ctx.editMessageReplyMarkup({ reply_markup: undefined })
@@ -422,15 +483,23 @@ export function startPanel(): void {
 
     try {
       await publishByFileId(item.text, item.file_id, item.media_kind)
-      await ctx.answerCallbackQuery('Опубликовано')
-      await ctx.editMessageReplyMarkup({
-        reply_markup: new InlineKeyboard().text('✅ Опубликовано', 'noop'),
-      })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       log.error('публикация из очереди', error)
       await ctx.answerCallbackQuery('Не вышло')
       await ctx.reply(`❌ Не смог опубликовать: ${message}`)
+      return
+    }
+
+    // Пост уже в канале. Не перерисуется кнопка — из очереди убрать всё равно
+    // надо, иначе повторное нажатие опубликует его второй раз.
+    try {
+      await ctx.answerCallbackQuery('Опубликовано')
+      await ctx.editMessageReplyMarkup({
+        reply_markup: new InlineKeyboard().text('✅ Опубликовано', 'noop'),
+      })
+    } finally {
+      takeQueued(id)
     }
   })
 
@@ -451,18 +520,25 @@ export function startPanel(): void {
   })
 
   bot.callbackQuery('run', async (ctx) => {
+    if (inConflict()) {
+      await ctx.answerCallbackQuery('⏸ Не публикую, пока работает другая копия')
+      return
+    }
+
+    if (isRunning()) {
+      await ctx.answerCallbackQuery('⏳ Прогон уже идёт — дождись итога')
+      return
+    }
+
+    // Итога не ждём внутри обработчика: бот разбирает нажатия по одному, и до
+    // конца прогона панель не отвечала бы ни на что, в том числе «уже идёт».
+    const running = runOnce()
     await ctx.answerCallbackQuery('Запускаю…')
     await render(ctx, { text: '⏳ Прогон идёт…', keyboard: new InlineKeyboard() })
 
-    const result = await runOnce()
-
-    const notice = result.error
-      ? `❌ <b>Прогон упал</b>\n${escapeHtml(result.error.slice(0, 200))}`
-      : result.published > 0
-        ? `✅ <b>Опубликовано: ${result.published}</b>\nПроверено постов: ${result.found}`
-        : `✔️ <b>Прогон окончен, публиковать нечего</b>\nПроверено ${result.found} постов — все уже были или не прошли фильтры.`
-
-    await render(ctx, mainScreen(notice))
+    void running
+      .then((result) => render(ctx, mainScreen(runNotice(result))))
+      .catch((error) => log.error('прогон из панели', error))
   })
 
   // Текстовые сообщения — только как ответ на запрос из панели.
@@ -475,13 +551,18 @@ export function startPanel(): void {
     // Ключ стираем из переписки сразу: это единственное место, где он реально
     // мог бы утечь — на серверах Telegram история хранится вечно.
     if (kind === 'key') {
-      setSetting('providerKeys', { ...settings.providerKeys, [settings.provider]: value })
+      // Удаляем до проверки: она идёт по сети и может не дождаться ответа,
+      // а непринятый ключ в переписке не безопаснее принятого.
       try {
         await ctx.api.deleteMessage(ctx.chat.id, ctx.message.message_id)
       } catch {
         await ctx.reply('⚠️ Не смог удалить сообщение с ключом — сотри его вручную.')
       }
-      const screen = mainScreen(`🔑 Ключ сохранён: <code>${escapeHtml(mask(value))}</code>`)
+      // Проверяем до сохранения: обрезанный или чужой ключ иначе молча лёг бы
+      // в базу, а узнал бы владелец об этом по тишине в канале.
+      const check = await checkKey(value)
+      if (check.ok) setSetting('providerKeys', { ...settings.providerKeys, [settings.provider]: value })
+      const screen = mainScreen(keyNotice(value, check))
       await ctx.reply(screen.text, { parse_mode: 'HTML', reply_markup: screen.keyboard })
       return
     }
@@ -500,16 +581,16 @@ export function startPanel(): void {
       // Проверяем источник сразу, а не на первом прогоне: иначе человек
       // добавит опечатку и узнает об этом через полчаса тишины.
       let address: string
-      let found: number
+      let found: Post[]
       try {
         if (kind === 'tg') {
           address = value.replace(/^@/, '').replace(/^https?:\/\/t\.me\/(s\/)?/, '')
-          found = (await readTelegram(address)).length
+          found = await readTelegram(address)
         } else {
           address = await discoverFeed(value)
-          found = (await readRss(address)).length
+          found = await readRss(address)
         }
-        if (found === 0) throw new Error('постов не нашлось')
+        if (found.length === 0) throw new Error('постов не нашлось')
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         await ctx.api.editMessageText(
@@ -530,12 +611,19 @@ export function startPanel(): void {
         return
       }
 
+      // Уже лежащее в источнике — архив: без отметки он за трое суток ушёл бы
+      // в канал. Пустую память не трогаем: первый прогон запомнит всё сам, а
+      // отметка здесь отменила бы его вместе с сообщением «Готово» владельцу.
+      if (seenCount() > 0) {
+        for (const post of found) markSeen(post)
+      }
+
       setSetting('sources', { ...settings.sources, [key]: [...settings.sources[key], address] })
 
       await ctx.api.editMessageText(
         ctx.chat.id,
         waiting.message_id,
-        `✅ Добавлено: <code>${escapeHtml(address)}</code>\nНашёл ${found} постов.`,
+        `✅ Добавлено: <code>${escapeHtml(address)}</code>\nНашёл ${found.length} постов.`,
         { parse_mode: 'HTML' },
       )
 
@@ -554,5 +642,5 @@ export function startPanel(): void {
 
   bot.catch((error) => log.error('панель', error))
 
-  void bot.start({ onStart: () => log.info('панель запущена, напиши боту /start') })
+  void poll(conflictRetryMs)
 }

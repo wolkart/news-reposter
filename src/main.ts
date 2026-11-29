@@ -1,6 +1,6 @@
 import { log } from './log.ts'
 import { settings } from './settings.ts'
-import { runOnce } from './run.ts'
+import { isRunning, runOnce } from './run.ts'
 import { startPanel } from './panel.ts'
 
 const dryRun = process.argv.includes('--dry')
@@ -15,16 +15,9 @@ if (!loop) {
 // всегда на связи, поэтому отдельный планировщик не нужен.
 startPanel()
 
-let busy = false
-
 async function tick(): Promise<void> {
-  if (busy || settings.paused) return
-  busy = true
-  try {
-    await runOnce()
-  } finally {
-    busy = false
-  }
+  if (isRunning() || settings.paused) return
+  await runOnce()
 }
 
 log.info(`планировщик: каждые ${settings.intervalMinutes} мин`)

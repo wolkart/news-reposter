@@ -67,6 +67,12 @@ export const env = {
   /** Адрес локальной модели, если она не на порту по умолчанию */
   localBaseUrl: optional('LOCAL_BASE_URL'),
 
+  /**
+   * Адрес Bot API. Из настройки, а не из кода: тесты подставляют поддельный
+   * Telegram на локальном порту и не могут задеть настоящий.
+   */
+  telegramApiRoot: optional('TELEGRAM_API_ROOT'),
+
   pexelsKey: optional('PEXELS_API_KEY'),
   geminiKey: optional('GEMINI_API_KEY'),
   dbPath: optional('DB_PATH') ?? 'data/reposter.db',
